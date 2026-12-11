@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 Role = Literal["SE", "TPM", "DEV", "ADMIN"]
 EditableRole = Literal["SE", "TPM", "DEV"]
@@ -35,11 +35,16 @@ class BacklogRow(BaseModel):
     priority: str
     biz_domain: str
     req_qtr: str
+    approved_qtr: str = ""
     labels: str
+    project_info: str = ""
     backlog_source: str
     est_h: float
     spent_h: float
-    archived: bool
+    archived: bool  # stale: Jira's view, or a person's override of it
+    stale_override: bool | None = None  # None: follows Jira
+    jira_archived: bool = False  # what Jira alone says
+    removed: bool = False  # taken off the report by a person; only the sheet view lists it
     rank: int = 0
     developer: str = ""
     uat_eta: str = ""
@@ -399,3 +404,60 @@ class AuditEntry(BaseModel):
     old_value: str
     new_value: str
     changed_at: datetime
+
+
+class CapacitySettings(BaseModel):
+    """The inputs of the quarterly capacity formula. Defaults are the GL team's plan."""
+
+    developers: float = Field(7, ge=0, le=500)
+    hours_per_day: float = Field(8, ge=0, le=24)
+    days_per_week: float = Field(5, ge=0, le=7)
+    weeks_per_month: float = Field(4, ge=0, le=5)
+    months: float = Field(3, ge=0, le=12)
+    efficiency: float = Field(0.8, ge=0, le=1)  # share of the hours that is real work time
+
+
+class CapacityUpdate(BaseModel):
+    author_email: str
+    settings: CapacitySettings
+
+
+class CapacityRegion(BaseModel):
+    region: str
+    est_hours: float
+    backlogs: int
+    unestimated: int  # backlogs with no Est h yet: booked at 0
+
+
+class CapacityView(BaseModel):
+    kind: str
+    quarter: str
+    settings: CapacitySettings
+    saved: bool  # this quarter has its own plan
+    inherited_from: str | None = None  # quarter the plan was carried over from
+    updated_by: str = ""
+    updated_at: datetime | None = None
+    gross_hours: float
+    capacity_hours: float
+    committed_hours: float
+    remaining_hours: float  # negative when over-committed
+    regions: list[CapacityRegion]
+
+
+class BacklogOverrideUpdate(BaseModel):
+    """Only the fields sent change. follow_jira clears a stale override."""
+
+    author_email: str
+    removed: bool | None = None
+    stale: bool | None = None
+    follow_jira: bool = False
+
+
+class BacklogFlags(BaseModel):
+    """A backlog's stale / removed state after a person changed it."""
+
+    key: str
+    archived: bool  # stale, all told
+    stale_override: bool | None = None
+    jira_archived: bool
+    removed: bool

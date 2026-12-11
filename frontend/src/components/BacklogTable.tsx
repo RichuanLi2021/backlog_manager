@@ -35,7 +35,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 
 import EditableCell from './EditableCell'
 import { ndpStatusClass } from '../ndp'
-import type { BacklogRow, EditableField } from '../types'
+import type { BacklogFlagsPatch, BacklogRow, EditableField } from '../types'
 
 interface ColumnSpec {
   id: keyof BacklogRow
@@ -54,18 +54,18 @@ const COLUMNS: ColumnSpec[] = [
   { id: 'uat_eta', header: 'UAT ETA', editField: 'uat_eta' },
   { id: 'prod_eta', header: 'PROD ETA', editField: 'prod_eta' },
   { id: 'ndp_deploy_date', header: 'NDP Deploy Date' },
+  { id: 'project_info', header: 'Project Info' },
+  { id: 'priority', header: 'Priority' },
   { id: 'key', header: 'Backlog Key' },
+  { id: 'developer', header: 'Developer', editField: 'developer' },
   { id: 'summary', header: 'Summary', wide: true },
-  { id: 'issue_type', header: 'Issue Type' },
+  { id: 'labels', header: 'Labels' },
+  { id: 'req_qtr', header: 'Req Qtr' },
+  { id: 'approved_qtr', header: 'Approved Qtr' },
   { id: 'status', header: 'Status' },
   { id: 'assignee', header: 'Assignee' },
   { id: 'package', header: 'Package', editField: 'package' },
-  { id: 'developer', header: 'Developer', editField: 'developer' },
-  { id: 'reporter', header: 'Reporter' },
-  { id: 'priority', header: 'Priority' },
   { id: 'biz_domain', header: 'Biz Domain' },
-  { id: 'req_qtr', header: 'Req Qtr' },
-  { id: 'labels', header: 'Labels' },
   { id: 'backlog_source', header: 'Backlog Source' },
   { id: 'est_h', header: 'Est h', numeric: true },
   { id: 'spent_h', header: 'Spent h', numeric: true },
@@ -108,6 +108,10 @@ interface Props {
   onEdit: (row: BacklogRow, field: EditableField, value: string) => void
   onReorder: (keys: string[]) => void
   onShowAudit: (row: BacklogRow) => void
+  /** Remove / restore a backlog, or set its stale tag; offered while editing. */
+  onFlags?: (row: BacklogRow, patch: BacklogFlagsPatch) => void
+  /** Key of the row whose flags are being saved. */
+  busyKey?: string | null
   statusControl: ReactNode
   exportHref: string
   exportLabel: string
@@ -122,6 +126,8 @@ function Row({
   dirty,
   onEdit,
   onShowAudit,
+  onFlags,
+  busy,
 }: {
   row: BacklogRow
   editing: boolean
@@ -129,6 +135,8 @@ function Row({
   dirty: Set<string>
   onEdit: Props['onEdit']
   onShowAudit: Props['onShowAudit']
+  onFlags?: Props['onFlags']
+  busy: boolean
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: row.key,
@@ -139,7 +147,7 @@ function Row({
     <tr
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`${isDragging ? 'dragging' : ''} ${row.archived ? 'archived' : ''}`}
+      className={`${isDragging ? 'dragging' : ''} ${row.archived || row.removed ? 'archived' : ''}`}
     >
       <td
         className={`drag${dragEnabled ? ' active' : ''}`}
@@ -188,7 +196,74 @@ function Row({
               >
                 {row.key}
               </a>
-              {row.archived && <span className="badge stale"> stale</span>}
+              {row.removed && <span className="badge removed">removed</span>}
+              {row.archived && (
+                <span
+                  className="badge stale tag-chip"
+                  title={
+                    row.stale_override
+                      ? 'Marked stale by hand'
+                      : 'Jira no longer returns it' + (editing ? '' : '. Click Edit to clear the tag.')
+                  }
+                >
+                  stale
+                  {editing && onFlags && (
+                    <button
+                      className="chip-x"
+                      disabled={busy}
+                      onClick={() =>
+                        // Taking off a tag set by hand hands the call back to Jira.
+                        onFlags(row, row.stale_override ? { follow_jira: true } : { stale: false })
+                      }
+                      aria-label={`Remove the stale tag from ${row.key}`}
+                      title="Remove the stale tag: treat it as a live backlog"
+                    >
+                      &times;
+                    </button>
+                  )}
+                </span>
+              )}
+              {!row.archived && row.stale_override === false && (
+                <span className="muted small" title="Jira dropped it; kept live by hand">
+                  {' '}
+                  kept live
+                </span>
+              )}
+              {editing && onFlags && (
+                <span className="row-actions">
+                  {!row.archived && !row.removed && (
+                    <button
+                      className="link-button"
+                      disabled={busy}
+                      onClick={() =>
+                        onFlags(row, row.stale_override === false ? { follow_jira: true } : { stale: true })
+                      }
+                      title="Tag it stale: not booked on Statistics, and the Updater leaves its row alone"
+                    >
+                      + stale
+                    </button>
+                  )}
+                  {row.removed ? (
+                    <button
+                      className="link-button"
+                      disabled={busy}
+                      onClick={() => onFlags(row, { removed: false })}
+                      title="Put it back on the report"
+                    >
+                      Restore
+                    </button>
+                  ) : (
+                    <button
+                      className="link-button danger-link"
+                      disabled={busy}
+                      onClick={() => onFlags(row, { removed: true })}
+                      title="Take it off the report: hidden from this list, exports, the Updater and Statistics"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </span>
+              )}
             </td>
           )
         }
@@ -212,6 +287,8 @@ export default function BacklogTable({
   onEdit,
   onReorder,
   onShowAudit,
+  onFlags,
+  busyKey,
   statusControl,
   exportHref,
   exportLabel,
@@ -265,7 +342,7 @@ export default function BacklogTable({
         )}
         {editing && !canDrag && (
           <span className="muted">
-            Reordering is off while the table is sorted or filtered by search or status
+            Reordering is off while the table is sorted, searched or filtered
           </span>
         )}
         {/* All tabs is the default, because a workbook missing half its region
@@ -321,6 +398,8 @@ export default function BacklogTable({
                     dirty={dirty}
                     onEdit={onEdit}
                     onShowAudit={onShowAudit}
+                    onFlags={onFlags}
+                    busy={busyKey === row.key}
                   />
                 ))}
               </SortableContext>

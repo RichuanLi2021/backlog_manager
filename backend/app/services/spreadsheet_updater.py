@@ -34,7 +34,7 @@ from ..schemas import (
     StatusCount,
 )
 from . import sheet_standard
-from .excel_export import NDP_FILLS
+from .excel_export import NDP_FILLS, draw_grid
 from .exclusions import excluded_release
 from .sheet_standard import active_tabs, frozen_tabs
 from .spreadsheet_layout import (
@@ -65,14 +65,14 @@ FIELD_LABELS = {
     "ndp_status": "NDP Status",
     "ndp_deploy_date": "NDP Deploy Date",
     "summary": "Summary",
-    "issue_type": "Issue Type",
     "status": "Status",
     "assignee": "Assignee",
-    "reporter": "Reporter",
     "priority": "Priority",
     "biz_domain": "Biz Domain",
     "req_qtr": "Req Qtr",
+    "approved_qtr": "Approved Qtr",
     "labels": "Labels",
+    "project_info": "Project Info",
     "backlog_source": "Backlog Source",
     "est_h": "Est h",
     "spent_h": "Spent h",
@@ -443,6 +443,7 @@ def build_updated_workbook(
 
         if "ndp_status" in writable:
             _paint_ndp_status(ws, writable["ndp_status"], sheet_layout.header_row + 1)
+        draw_grid(ws, sheet_layout.header_row)
 
     for ws in wb.worksheets:
         if _norm(ws.title) in {"about", "summary"}:
@@ -463,8 +464,11 @@ def _clone_row(ws, style_row: int, at: int, sheet_layout, live, writable, marker
         cell._style = copy(ws.cell(row=style_row, column=column)._style)
         cell.value = None
     ws.cell(row=at, column=sheet_layout.key_column).value = live.key
-    for name, column in writable.items():
-        _write_cell(ws, at, column, name, _platform_text(live, name))
+    # A row that was not in the file has nothing to keep: every Jira column is filled,
+    # whichever columns were ticked for refreshing the rows already there.
+    for name, column in sheet_layout.columns.items():
+        if name in JIRA_FIELDS or name in writable:
+            _write_cell(ws, at, column, name, _platform_text(live, name))
     # User columns are left empty on purpose: nobody has ranked or commented on a
     # backlog that did not exist when the file was shared.
     for name, column in sheet_layout.columns.items():

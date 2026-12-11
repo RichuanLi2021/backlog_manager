@@ -125,6 +125,11 @@ def infer_region(record):
         return "LAC"
     if key.startswith("CIS"):
         return "NA"
+    # Any other project (GROW, ...): Jira's own Request Region decides. Other
+    # regions (JP, Hyve, ...) are in neither report.
+    requested = str(record.get("request_region") or "").strip().upper()
+    if requested in ("NA", "LAC"):
+        return requested
     return None
 
 
@@ -153,6 +158,19 @@ def jql_domain_clause(domain_field, values):
     return f'"{domain_field}" in ({quoted})'
 
 
+def jql_domain_selection(cfg, values):
+    """Biz Domain is the domain, or Backlog Source says Biz -> the domain."""
+    clause = jql_domain_clause(cfg["domain_field"], values)
+    parent = cfg.get("backlog_source_cascade_parent")
+    source = cfg.get("backlog_source_field_name")
+    if not parent or not source:
+        return clause
+    cascades = " or ".join(
+        f'"{source}" in cascadeOption("{parent}", "{v}")' for v in values
+    )
+    return f"({clause} or {cascades})"
+
+
 def build_combo(base_url, auth_header, cfg, region_base_jql, domain_values,
                 quarter, snx_release_field, deploy_plan_field, backlog_source_field):
     domain_field = cfg["domain_field"]
@@ -160,7 +178,7 @@ def build_combo(base_url, auth_header, cfg, region_base_jql, domain_values,
     req_qtr_field = cfg.get("req_qtr_field")
 
     scoped = region_base_jql.replace("{quarter}", quarter)
-    jql = f'({scoped}) AND {jql_domain_clause(domain_field, domain_values)}'
+    jql = f'({scoped}) AND {jql_domain_selection(cfg, domain_values)}'
 
     fetch_fields = [
         "summary", "issuetype", "status", "assignee", "reporter", "priority",
@@ -173,6 +191,9 @@ def build_combo(base_url, auth_header, cfg, region_base_jql, domain_values,
         fetch_fields.append(biz_domain_field)
     if req_qtr_field and req_qtr_field not in fetch_fields:
         fetch_fields.append(req_qtr_field)
+    for name in ("approved_qtr_field", "request_region_field"):
+        if cfg.get(name) and cfg[name] not in fetch_fields:
+            fetch_fields.append(cfg[name])
 
     issues = search_all(base_url, auth_header, jql, fetch_fields)
 
@@ -181,6 +202,10 @@ def build_combo(base_url, auth_header, cfg, region_base_jql, domain_values,
         extra["biz_domain"] = biz_domain_field
     if req_qtr_field:
         extra["req_qtr"] = req_qtr_field
+    if cfg.get("approved_qtr_field"):
+        extra["approved_qtr"] = cfg["approved_qtr_field"]
+    if cfg.get("request_region_field"):
+        extra["request_region"] = cfg["request_region_field"]
     extra["labels"] = "labels"
 
     records = []
@@ -385,7 +410,7 @@ def build_report_workbook(quarter, domain_labels=None, region_labels=None):
             base_url, auth_header, cfg, quarter, domain_values,
             snx_release_field, deploy_plan_field, backlog_source_field,
         )
-        jql_note = f'{jql_domain_clause(cfg["domain_field"], domain_values)} [classified NA+LAC JQL union]'
+        jql_note = f'{jql_domain_selection(cfg, domain_values)} [classified NA+LAC JQL union]'
 
         for region_label in region_labels:
             records = [r for r in pool if infer_region(r) == region_label]

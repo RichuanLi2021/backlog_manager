@@ -293,6 +293,7 @@ textarea:focus {
 
 .table-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
 }
@@ -1464,4 +1465,303 @@ td.delta.down {
 
 .sp-empty .edit-bar {
   margin-top: 6px;
+}
+
+/* Statistics tab: quarterly capacity */
+.capacity {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.stat-tile {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-tile.over {
+  border-color: #d03b3b;
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.stat-value {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-tile.over .stat-value {
+  color: #b42318;
+}
+
+.capacity-body {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 1000px) {
+  .capacity-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.capacity .card {
+  padding: 16px;
+}
+
+.capacity h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.pie-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px;
+  margin-bottom: 14px;
+}
+
+.pie-wrap {
+  position: relative;
+  width: 260px;
+}
+
+.pie {
+  width: 260px;
+  height: 260px;
+  display: block;
+}
+
+.pie g {
+  cursor: default;
+  transition: opacity 0.12s;
+}
+
+.pie-label {
+  fill: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.pie-label.dark {
+  fill: #52514e;
+}
+
+.pie-caption {
+  margin-top: 6px;
+  text-align: center;
+}
+
+.pie-tip {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pie-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.pie-legend li {
+  display: grid;
+  grid-template-columns: 14px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.legend-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.legend-over {
+  color: #b42318;
+}
+
+.capacity .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  margin-right: 6px;
+  vertical-align: -1px;
+}
+
+.pie-legend .swatch {
+  margin-right: 0;
+}
+
+.capacity-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.capacity-table th,
+.capacity-table td {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: right;
+}
+
+.capacity-table th:first-child,
+.capacity-table td:first-child {
+  text-align: left;
+}
+
+.capacity-table th {
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.capacity-table tr.total td {
+  font-weight: 600;
+}
+
+.calc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin: 12px 0;
+}
+
+.calc-field {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.calc-field input {
+  width: 80px;
+  text-align: right;
+}
+
+.formula {
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 10px 12px;
+  line-height: 1.7;
+  margin-bottom: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sheet rows: remove / restore and the stale tag, offered while editing */
+.row-actions {
+  display: inline-flex;
+  gap: 8px;
+  margin-left: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.chip-x {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  margin: 0;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.badge.removed {
+  margin-left: 4px;
+  border-color: var(--border-strong);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.link-button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: inherit;
+}
+
+.link-button.danger-link {
+  color: var(--danger);
+}
+
+.link-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.link-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.small {
+  font-size: 11px;
+}
+
+.show-removed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Report filters: NDP Deploy Date range */
+.date-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date-range input[type='date'] {
+  padding: 4px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font: inherit;
+  background: var(--surface);
 }

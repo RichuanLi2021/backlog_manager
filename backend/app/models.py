@@ -58,7 +58,9 @@ class BacklogSnapshot(Base):
     priority: Mapped[str] = mapped_column(String(32), default="")
     biz_domain: Mapped[str] = mapped_column(String(64), default="")
     req_qtr: Mapped[str] = mapped_column(String(64), default="")
+    approved_qtr: Mapped[str] = mapped_column(String(64), default="")
     labels: Mapped[str] = mapped_column(Text, default="")
+    project_info: Mapped[str] = mapped_column(Text, default="")
     backlog_source: Mapped[str] = mapped_column(String(128), default="")
     est_h: Mapped[float] = mapped_column(Float, default=0.0)
     spent_h: Mapped[float] = mapped_column(Float, default=0.0)
@@ -168,3 +170,45 @@ class NdpState(Base):
     status_since: Mapped[datetime] = mapped_column(DateTime)
     source: Mapped[str] = mapped_column(String(16), default="jira")
     checked_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+
+class BacklogOverride(Base):
+    """A person's call on one backlog of a report, kept apart from the Jira snapshot
+    so a sync never undoes it.
+
+    `stale`: None follows Jira (archived once Jira stops returning it); True marks the
+    backlog stale by hand, False keeps it live although Jira dropped it.
+    `excluded`: removed from the report: hidden from its sheets (unless asked for),
+    exports, the Updater and the Statistics tab's booked hours.
+    """
+
+    __tablename__ = "backlog_overrides"
+    __table_args__ = (UniqueConstraint("kind", "quarter", "key", name="uq_override_kind_quarter_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    quarter: Mapped[str] = mapped_column(String(16), index=True)
+    key: Mapped[str] = mapped_column(String(32), index=True)
+    stale: Mapped[bool | None] = mapped_column(Boolean, default=None, nullable=True)
+    excluded: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_by: Mapped[str] = mapped_column(String(200), default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+
+
+class CapacityPlan(Base):
+    """One report's quarterly capacity inputs (see routers/capacity.py)."""
+
+    __tablename__ = "capacity_plans"
+    __table_args__ = (UniqueConstraint("kind", "quarter", name="uq_capacity_kind_quarter"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    quarter: Mapped[str] = mapped_column(String(16), index=True)
+    developers: Mapped[float] = mapped_column(Float, default=7)
+    hours_per_day: Mapped[float] = mapped_column(Float, default=8)
+    days_per_week: Mapped[float] = mapped_column(Float, default=5)
+    weeks_per_month: Mapped[float] = mapped_column(Float, default=4)
+    months: Mapped[float] = mapped_column(Float, default=3)
+    efficiency: Mapped[float] = mapped_column(Float, default=0.8)
+    updated_by: Mapped[str] = mapped_column(String(200), default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)

@@ -50,12 +50,8 @@ Each workbook contains:
 
 ### Mapping sheet columns (current)
 
-```
-Release | Release Title | NDP | NDP Status | NDP Deploy Date |
-Backlog Key | Summary | Issue Type | Status | Assignee | Developer |
-Reporter | Priority | Biz Domain | Req Qtr | Labels | Backlog Source |
-Est h | Spent h | UAT ETA | PROD ETA | Comments
-```
+The platform's own exports and working tabs use the standard layout described under
+[The standard spreadsheet layout](#the-standard-spreadsheet-layout).
 
 **Jira-sourced** (overwritten on every refresh): Status, NDP, NDP Status, NDP Deploy Date, Est h, Spent h, Assignee, etc.
 
@@ -67,10 +63,13 @@ Est h | Spent h | UAT ETA | PROD ETA | Comments
 |--------|------|
 | **NA** | Key starts with `CISGL`, `CISAR`, `CIS`, `RPA-` or `TAX-` (CISGL/CISAR always NA, even if LAC-labelled) |
 | **LAC** | Key starts with `MCAM`, `WMCC`, `WBRCC-`, or has label token `LAC` |
+| **Any other project** (GROW, ...) | Jira's `Request Region`: `NA` or `LAC`; any other region (JP, Hyve, ...) stays out |
 | **Exclude** | Key starts with `KSPE-` or `ITDRIVEN-`, or label contains `gl-killsp` |
 
-Other projects stay out until they are added here. RPA, TAX and WBRCC were placed by their
-Jira `Request Region`.
+**Which domain a backlog belongs to.** A backlog is a TDS-GL backlog when its `(SNX) Biz Domain`
+is TDS-GL **or** its `Backlog Source` is `Biz -> TDS-GL` (a cascading select, matched with
+`cascadeOption("Biz", "TDS-GL")`); the same for TDS-AR. So GROW-17 (Biz Domain and Backlog Source
+both TDS-GL, Request Region LAC, Request Qtr 2027Q1) is in LAC_GL for 2027Q1.
 
 Fetch from both NA and LAC JQL, merge, dedupe, then route each backlog to the correct region sheet. Never duplicate across NA/LAC.
 
@@ -562,16 +561,31 @@ and left exactly as it was.
 
 ## The standard spreadsheet layout
 
-Every working tab follows one layout: NA_GL's columns, with **UAT ETA** and **PROD ETA**
-right after NDP Status, **Package** after Assignee, and the old Comments split into
-**IT Comment** and **TPM Comment**.
+Every working tab follows one layout: **UAT ETA** and **PROD ETA** right after NDP Status,
+**Project Info** then **Priority** just left of Backlog Key, **Developer** just right of it,
+**Labels**, **Req Qtr** and **Approved Qtr** right after Summary,
+**Package** after Assignee, and the old Comments split into **IT Comment** and **TPM Comment**.
+Issue Type and Reporter are not part of it; standardising a working tab removes them.
 
 ```
 Rank | Release | Release Title | NDP | NDP Status | UAT ETA | PROD ETA | NDP Deploy Date |
-Backlog Key | Summary | Issue Type | Status | Assignee | Package | Developer | Reporter |
-Priority | Biz Domain | Req Qtr | Labels | Backlog Source | Est h | Spent h |
+Project Info | Priority | Backlog Key | Developer | Summary | Labels | Req Qtr | Approved Qtr |
+Status | Assignee | Package | Biz Domain | Backlog Source | Est h | Spent h |
 IT Comment | TPM Comment
 ```
+
+**Labels** holds only quarter tags (`2027Q1`, `2026Q4, 2027Q1`); every other Jira label (e.g.
+`BR_TAX_REFORM`) goes to **Project Info**. A backlog with no quarter label has Labels empty.
+
+A row the Updater adds to a file is written with every Jira column, whichever columns were
+ticked for refreshing the rows already there.
+
+A sync looks up, by key, every row Jira stopped returning. If Jira now files it under another
+domain (TAX-221 moved from TDS-GL to TDS-Credit), it is archived on that sync instead of after
+two missed syncs.
+
+The table has thin borders around and between every cell (Excel's Outline + Inside), from the
+header to the last filled row, in exports and in every tab the Updater writes.
 
 It is defined once, as `COLUMNS` in `services/excel_export.py`, and everything follows it:
 the table on screen, every Excel export (GL, AR and AR + GL alike), and every tab the
@@ -849,3 +863,25 @@ omit it, because a single short response would otherwise flag live backlogs as s
 - [x] A stale exported report can be refreshed in place, keeping ranks, comments and highlighting
 - [x] The team's file in SharePoint is scanned against Jira and updated where it lives
 - [x] NDPs show how long they have been in their status, flagged after two weeks
+
+## Statistics tab: quarterly capacity
+
+Next to the region tabs (NA_GL, LAC_GL, ...) on a report page, **Statistics** compares what the
+team can commit in the quarter with what is booked.
+
+```
+capacity = developers x hours/day x days/week x weeks/month x months x efficiency
+default  = 7 x 8 x 5 x 4 x 3 = 3360 h x 80% = 2688 h
+```
+
+The 80% allows for holidays and sick days. **Booked** is the sum of the Est h of the quarter's
+live backlogs, per region. The pie shows NA booked, LAC booked and what is still to commit; when
+bookings exceed capacity it splits the booked hours instead and the "Over capacity" tile shows by
+how much. Backlogs without an Est h count as 0 h and are counted in the table.
+
+A backlog requested for several quarters (`2026Q4,2027Q1`) counts its full Est h in each of them.
+
+**Editing.** *Edit calculation* asks who you are (SE, TPM or DEV, as for any edit) and saves the
+inputs for that report and quarter (`capacity_plans` table; `GET/PUT/DELETE
+/api/reports/{kind}/{quarter}/capacity`). A quarter with no plan of its own uses the latest
+earlier quarter's plan, else the default. *Reset* removes the quarter's own plan.

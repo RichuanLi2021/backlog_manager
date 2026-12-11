@@ -227,7 +227,11 @@ filtered by quarter, into one multi-sheet workbook.
 Region scope = a **`base_jql` per region** in `regions.config.json`, taken from each dashboard's
 authoritative JQL (via the dashboard's "N filtered issues" -> Issue Navigator). The domain clause
 is removed (so the tool can split TDS-AR / TDS-GL) and the quarter value is replaced with a
-`{quarter}` placeholder. The tool then ANDs `"(SNX) Biz Domain" in (...)` onto base_jql.
+`{quarter}` placeholder. The tool then ANDs the domain selection onto base_jql:
+`("(SNX) Biz Domain" in (...) or "Backlog Source" in cascadeOption("Biz", "<domain>"))`, so a
+backlog counts when either field names the domain. Projects without a key-prefix rule (e.g.
+GROW) are routed by the `Request Region` field (`customfield_21206`): NA or LAC, anything else
+is left out. `Approved Qtr` (`customfield_15004`) is fetched alongside `Request Qtr`.
 
 Important: the two dashboards define scope AND quarter differently (this is why a single
 field rule can't reproduce them):

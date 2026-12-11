@@ -253,6 +253,41 @@ def test_only_chosen_columns_are_touched():
     print(f"scoped refresh: only Status moved, {len(keys)} rows still in the sheet")
 
 
+def test_new_rows_get_every_jira_column():
+    """Ticking one column refreshes only that column on existing rows, but a row the
+    file has never had is written in full: a key alone tells nobody anything."""
+    updated, _ = build_updated_workbook(
+        week_old_export(), "GL_2026Q3.xlsx", current_backlog(), "GL", "2026Q3", None,
+        fields=("approved_qtr",), add_new=True, flag_gone=False,
+    )
+    ws = load_workbook(BytesIO(updated))["NA_GL"]
+    COL = by_header(ws)  # noqa: N806
+    r = next(r for r in range(2, ws.max_row + 1)
+             if ws.cell(row=r, column=COL["Backlog Key"]).value == "CISGL-2556")
+    check(ws.cell(row=r, column=COL["Summary"]).value == "Late-breaking requirement",
+          "a new row was written without its summary")
+    check(ws.cell(row=r, column=COL["Status"]).value == "10-Placeholder",
+          "a new row was written without its status")
+    check(ws.cell(row=2, column=COL["NDP Status"]).value == "Open",
+          "an unticked column was refreshed on an existing row")
+    print("new rows: written in full even when one column is ticked; existing rows scoped")
+
+
+def test_labels_keep_only_quarters():
+    from app.services.jira_sync import split_labels
+    for raw, want in (
+        ("2027Q1, BR_TAX_REFORM", ("2027Q1", "BR_TAX_REFORM")),
+        ("2026Q4,2027Q1", ("2026Q4, 2027Q1", "")),
+        ("LAC GL-Portal", ("", "LAC, GL-Portal")),
+        ("N/A", ("", "")),
+        ("", ("", "")),
+        ("2027q1 2027Q1-A ProjX", ("2027q1, 2027Q1-A", "ProjX")),
+    ):
+        got = split_labels(raw)
+        check(got == want, f"split_labels({raw!r}) = {got}, want {want}")
+    print("labels: quarter tags stay in Labels, everything else moves to Project Info")
+
+
 def test_ndp_status_cells_are_painted_by_status():
     """Every NDP Status cell carries its status colour, changed or not."""
     wb = load_workbook(BytesIO(week_old_export()))
@@ -334,7 +369,14 @@ def test_rows_outside_the_query_are_refreshed_by_key():
           "the row's comment was touched")
     check("refreshed directly from Jira" in (out.cell(row=r, column=col["Update Status"]).value or ""),
           "the row should say it was refreshed directly from Jira")
-    print("outside the query: refreshed by key, noted, comment kept")
+    last = out.max_row
+    width = max(c.column for c in out[1] if c.value)
+    for r, c in ((1, 1), (last, width), (2, col["Status"])):
+        side = out.cell(row=r, column=c).border
+        check(all(getattr(side, s).style == "thin" for s in ("left", "right", "top", "bottom")),
+              f"cell ({r},{c}) should have thin borders all round")
+    check(out.cell(row=last + 1, column=1).border.bottom.style is None, "border drawn below the table")
+    print("outside the query: refreshed by key, noted, comment kept; table bordered")
 
 
 def test_which_projects_land_in_which_region():
@@ -346,8 +388,20 @@ def test_which_projects_land_in_which_region():
                       ("RPAX-1", None), ("TAXES-1", None)):
         got = skill.infer_region({"key": key, "labels": "2026Q4"})
         check(got == want, f"{key} should be {want}, got {got}")
+    # Projects with no rule of their own go by Jira's Request Region.
+    for key, region, want in (("GROW-17", "LAC", "LAC"), ("GROW-9", "NA", "NA"),
+                              ("JPCIS-1222", "JP", None), ("HYFIN-1560", "Hyve", None),
+                              ("MCAM-5", "NA", "LAC"), ("CISGL-5", "LAC", "NA")):
+        got = skill.infer_region({"key": key, "labels": "2027Q1 BR_TAX_REFORM", "request_region": region})
+        check(got == want, f"{key} with Request Region {region} should be {want}, got {got}")
+    cfg = skill.load_config()
+    clause = skill.jql_domain_selection(cfg, ["TDS-GL"])
+    check('"(SNX) Biz Domain" in ("TDS-GL")' in clause
+          and '"Backlog Source" in cascadeOption("Biz", "TDS-GL")' in clause,
+          f"domain clause should accept Biz Domain or Backlog Source: {clause}")
     check(skill.should_exclude_record({"key": "ITDRIVEN-3870", "labels": ""}), "ITDRIVEN not excluded")
-    print("regions: RPA, TAX NA; WBRCC LAC; ITDRIVEN, KSPE out; look-alike projects not matched")
+    print("regions: RPA, TAX NA; WBRCC LAC; GROW by Request Region; ITDRIVEN, KSPE out; "
+          "look-alike projects not matched; Backlog Source counts for the domain")
 
 
 def test_a_file_for_the_wrong_report_says_so():
@@ -370,6 +424,8 @@ def main():
         test_a_repeated_priority_tab_is_not_counted_twice,
         test_refresh_keeps_every_edit_and_the_highlight,
         test_only_chosen_columns_are_touched,
+        test_new_rows_get_every_jira_column,
+        test_labels_keep_only_quarters,
         test_ndp_status_cells_are_painted_by_status,
         test_routine_releases_are_excluded,
         test_archived_data_never_overwrites_the_file,

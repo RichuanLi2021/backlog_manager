@@ -3,6 +3,10 @@ import type {
   ApplyChange,
   // FileUpdatePlan is reused for the write-back preview: same shape, other direction.
   AuditEntry,
+  BacklogFlags,
+  BacklogFlagsPatch,
+  CapacitySettings,
+  CapacityView,
   BacklogRow,
   CompareWith,
   EditableRole,
@@ -101,12 +105,16 @@ export function exportUrl(
   snapshotId: number | null,
   sheet?: string,
   status?: string,
+  filters?: { ndp?: string; deployFrom?: string; deployTo?: string },
 ): string {
   const params = new URLSearchParams()
   if (snapshotId != null) params.set('snapshot_id', String(snapshotId))
   else if (view !== 'LIVE') params.set('role', view)
   if (sheet) params.set('sheet', sheet)
   if (status) params.set('status', status)
+  if (filters?.ndp) params.set('ndp', filters.ndp)
+  if (filters?.deployFrom) params.set('deploy_from', filters.deployFrom)
+  if (filters?.deployTo) params.set('deploy_to', filters.deployTo)
   return `/api/reports/${kind}/${quarter}/export?${params.toString()}`
 }
 
@@ -343,3 +351,36 @@ export const getAudit = (backlogId: number) =>
   request<AuditEntry[]>(`/audit?backlog_id=${backlogId}`)
 
 export type { BacklogRow }
+
+export const getCapacity = (kind: string, quarter: string) =>
+  request<CapacityView>(`/reports/${kind}/${quarter}/capacity`)
+
+export const saveCapacity = (
+  kind: string,
+  quarter: string,
+  authorEmail: string,
+  settings: CapacitySettings,
+) =>
+  request<CapacityView>(`/reports/${kind}/${quarter}/capacity`, {
+    method: 'PUT',
+    body: JSON.stringify({ author_email: authorEmail, settings }),
+  })
+
+/** Forget this quarter's own plan: it follows the previous quarter or the default again. */
+export const setBacklogFlags = (
+  kind: string,
+  quarter: string,
+  key: string,
+  authorEmail: string,
+  patch: BacklogFlagsPatch,
+) =>
+  request<BacklogFlags>(
+    `/reports/${kind}/${quarter}/backlogs/${encodeURIComponent(key)}/flags`,
+    { method: 'PUT', body: JSON.stringify({ author_email: authorEmail, ...patch }) },
+  )
+
+export const resetCapacity =(kind: string, quarter: string, authorEmail: string) =>
+  request<CapacityView>(
+    `/reports/${kind}/${quarter}/capacity?author_email=${encodeURIComponent(authorEmail)}`,
+    { method: 'DELETE' },
+  )

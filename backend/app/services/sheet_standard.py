@@ -8,6 +8,7 @@ tab is updated it is rearranged into that order:
 - every recognised column moves to its standard place under its standard title,
   so a legacy "Comments" column becomes "IT Comment", text and all;
 - a standard column the tab lacks is added empty (TPM Comment, the first time);
+- a column the standard has retired (Issue Type, Reporter) is removed;
 - anything unrecognised is kept, after the standard columns, never dropped;
 - "Update Status", the Updater's own note column, stays last.
 
@@ -26,6 +27,7 @@ from .excel_export import COLUMNS
 from .spreadsheet_layout import (
     ALL_ALIASES,
     JIRA_FIELDS,
+    RETIRED_ALIASES,
     USER_FIELDS,
     SheetLayout,
     is_priority_tab,
@@ -92,6 +94,9 @@ def plan_order(sheet: SheetLayout) -> tuple[list[int | None], list[str], list[st
         if column in used:
             continue
         value = text_of(header[column - 1]) if column <= len(header) else ""
+        if match_field(value, RETIRED_ALIASES):
+            notes.append(f'removes "{value}"')
+            continue
         if value.strip().lower() == MARKER:
             marker = column
         elif value or not _column_empty(sheet, column):
@@ -107,7 +112,11 @@ def plan_order(sheet: SheetLayout) -> tuple[list[int | None], list[str], list[st
     if moved:
         notes.append("reorders the columns")
     # Keeping an extra column is only news when the tab is being rearranged anyway.
-    changes = moved or None in order or any(" becomes " in n for n in notes)
+    changes = (
+        moved
+        or None in order
+        or any(" becomes " in n or n.startswith("removes ") for n in notes)
+    )
     return order, titles, notes if changes else []
 
 

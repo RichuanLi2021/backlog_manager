@@ -14,7 +14,7 @@ from ..config import (
     REPORT_SPECS,
 )
 from ..db import SessionLocal, get_db
-from ..models import BacklogSnapshot, NdpState, Report, ReportSnapshot, SyncJob
+from ..models import BacklogOverride, BacklogSnapshot, NdpState, Report, ReportSnapshot, SyncJob
 from ..schemas import (
     BacklogRow,
     NdpAgeRefresh,
@@ -162,22 +162,62 @@ def delete_quarter(quarter: str, db: Session = Depends(get_db)):
     return list_quarters(db)
 
 
+def iso_deploy_date(value: str) -> str | None:
+    """NDP Deploy Date as stored (MM/DD/YYYY) -> YYYY-MM-DD; None for N/A or blank."""
+    try:
+        return datetime.strptime((value or "").strip(), "%m/%d/%Y").strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def backlog_overrides(db: Session, kind: str, quarter: str) -> dict[str, BacklogOverride]:
+    """Backlog key -> the calls people made on it (removed, stale) for this report."""
+    return {
+        o.key: o
+        for o in db.scalars(
+            select(BacklogOverride).where(
+                BacklogOverride.kind == kind, BacklogOverride.quarter == quarter
+            )
+        )
+    }
+
+
 def _rows(
     db: Session,
     kind: str,
     quarter: str,
     include_archived: bool,
     snapshot: ReportSnapshot | None = None,
+    include_removed: bool = False,
 ) -> list[BacklogRow]:
-    """Live Jira rows, optionally overlaid with the user values from one snapshot."""
+    """Live Jira rows, optionally overlaid with the user values from one snapshot.
+
+    Backlogs people removed from the report are left out everywhere (export, Updater,
+    Statistics) unless include_removed, which only the sheet view asks for so they
+    can be shown and restored.
+    """
     stmt = select(BacklogSnapshot).where(
         BacklogSnapshot.report_kind == kind, BacklogSnapshot.quarter == quarter
     )
-    if not include_archived:
-        stmt = stmt.where(BacklogSnapshot.archived.is_(False))
+    # A person can mark a backlog stale, or keep one live that Jira dropped; that
+    # call outranks Jira's and survives every sync.
+    calls = backlog_overrides(db, kind, quarter)
+    stale_by_hand = {k: o.stale for k, o in calls.items() if o.stale is not None}
+    removed = {k for k, o in calls.items() if o.excluded}
+
+    def is_stale(s: BacklogSnapshot) -> bool:
+        override = stale_by_hand.get(s.key)
+        return s.archived if override is None else override
+
     # Applied on read as well as on sync, so a rule change shows at once rather than
     # after the next Update from Jira.
-    snapshots = [s for s in db.scalars(stmt) if not excluded_release(s.release_title)]
+    snapshots = [
+        s
+        for s in db.scalars(stmt)
+        if not excluded_release(s.release_title)
+        and (include_archived or not is_stale(s))
+        and (include_removed or s.key not in removed)
+    ]
 
     saved = snapshot_values(db, snapshot.id) if snapshot else {}
 
@@ -212,11 +252,17 @@ def _rows(
                 priority=s.priority,
                 biz_domain=s.biz_domain,
                 req_qtr=s.req_qtr,
-                labels=s.labels,
+                approved_qtr=s.approved_qtr or "",
+                labels=jira_sync.split_labels(s.labels)[0],
+                # Rows synced before the split still carry project tags in labels.
+                project_info=s.project_info or jira_sync.split_labels(s.labels)[1],
                 backlog_source=s.backlog_source,
                 est_h=s.est_h,
                 spent_h=s.spent_h,
-                archived=s.archived,
+                archived=is_stale(s),
+                stale_override=stale_by_hand.get(s.key),
+                jira_archived=s.archived,
+                removed=s.key in removed,
                 rank=(ranks.get((s.sheet, s.key)).rank if ranks.get((s.sheet, s.key)) else 0),
                 developer=ov.developer if ov else "",
                 uat_eta=ov.uat_eta if ov else "",
@@ -259,7 +305,7 @@ def get_report(
     elif role:
         snapshot = latest_snapshot(db, kind, quarter, role.upper())
 
-    rows = _rows(db, kind, quarter, include_archived, snapshot)
+    rows = _rows(db, kind, quarter, include_archived, snapshot, include_removed=True)
     sheets = sorted({r.sheet for r in rows}, key=sheet_sort_key)
     return ReportDetail(
         report=_report_info(db, kind, quarter),
@@ -276,6 +322,9 @@ def export_report(
     include_archived: bool = Query(default=True),
     sheet: str | None = Query(default=None, description="Export one region sheet only"),
     status: str | None = Query(default=None, description="Export one backlog status only"),
+    ndp: str | None = Query(default=None, description="Export one NDP only, e.g. NDP-8770 or (no NDP)"),
+    deploy_from: str | None = Query(default=None, description="NDP Deploy Date on or after, YYYY-MM-DD"),
+    deploy_to: str | None = Query(default=None, description="NDP Deploy Date on or before, YYYY-MM-DD"),
     snapshot_id: int | None = Query(default=None),
     role: str | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -297,6 +346,12 @@ def export_report(
         rows = [r for r in rows if r.sheet == sheet]
     if status:
         rows = [r for r in rows if (r.status.strip() or "N/A") == status]
+    if ndp:
+        rows = [r for r in rows if (r.ndp.strip() or "(no NDP)") == ndp]
+    if deploy_from or deploy_to:
+        # A date range keeps only backlogs that have a deploy date inside it.
+        low, high = deploy_from or "0000-00-00", deploy_to or "9999-99-99"
+        rows = [r for r in rows if (d := iso_deploy_date(r.ndp_deploy_date)) and low <= d <= high]
     if not rows:
         raise HTTPException(status_code=404, detail="nothing to export")
 
@@ -411,7 +466,19 @@ def _run_sync(job_id: int, kinds: list[str], quarter: str):
             job.message = f"Fetching {kind} from Jira..."
             db.commit()
             rows = jira_sync.fetch_report(kind, quarter)
-            stats = merge.apply_snapshot(db, kind, quarter, rows)
+            fetched = {r["key"] for r in rows}
+            known = db.scalars(
+                select(BacklogSnapshot.key).where(
+                    BacklogSnapshot.report_kind == kind,
+                    BacklogSnapshot.quarter == quarter,
+                    BacklogSnapshot.archived.is_(False),
+                )
+            ).all()
+            try:
+                left = jira_sync.out_of_domain([k for k in known if k not in fetched], kind)
+            except Exception:  # only speeds up archiving; never a reason to fail a sync
+                left = set()
+            stats = merge.apply_snapshot(db, kind, quarter, rows, left)
             ndp_statuses.update({r["ndp"]: r["ndp_status"] for r in rows})
             note = (
                 f" - incomplete Jira response, {stats['missing']} rows kept"

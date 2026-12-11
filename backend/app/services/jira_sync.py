@@ -6,6 +6,7 @@ rather than reimplemented here.
 """
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -17,6 +18,23 @@ from .exclusions import excluded_release
 
 SEARCH_PASSES = 3
 REQUEST_TIMEOUT = 60
+
+QUARTER_TAG = re.compile(r"^\d{4}Q[1-4]\b", re.IGNORECASE)
+
+
+def split_labels(raw: str | None) -> tuple[str, str]:
+    """Jira labels as (quarter tags, everything else).
+
+    '2027Q1, BR_TAX_REFORM' -> ('2027Q1', 'BR_TAX_REFORM'). Labels shows only the
+    quarter; the rest is the backlog's project information.
+    """
+    text = str(raw or "").strip()
+    if not text or text.upper() == "N/A":
+        return "", ""
+    tokens = [t for t in re.split(r"[,\s]+", text) if t]
+    quarters = [t for t in tokens if QUARTER_TAG.match(t)]
+    other = [t for t in tokens if not QUARTER_TAG.match(t)]
+    return ", ".join(dict.fromkeys(quarters)), ", ".join(dict.fromkeys(other))
 
 
 def _request_json(url, auth_header):
@@ -96,6 +114,7 @@ def flatten(combo_data, report_kind: str, quarter: str) -> list[dict]:
             for ndp in skill.sorted_ndps(tree[rel]):
                 nm = ndp_meta.get(ndp, {})
                 for r in sorted(tree[rel][ndp], key=lambda x: skill.issue_sort_key(x["key"])):
+                    quarters, project_info = split_labels(r.get("labels"))
                     rows.append(
                         {
                             "report_kind": report_kind,
@@ -117,13 +136,55 @@ def flatten(combo_data, report_kind: str, quarter: str) -> list[dict]:
                             "priority": r.get("priority", ""),
                             "biz_domain": r.get("biz_domain", "N/A"),
                             "req_qtr": r.get("req_qtr", "N/A"),
-                            "labels": r.get("labels", "N/A"),
+                            "approved_qtr": r.get("approved_qtr", "N/A"),
+                            "labels": quarters,
+                            "project_info": project_info,
                             "backlog_source": r.get("backlog_source", ""),
                             "est_h": float(r.get("est") or 0.0),
                             "spent_h": float(r.get("spent") or 0.0),
                         }
                     )
     return rows
+
+
+def out_of_domain(keys: list[str], report_kind: str) -> set[str]:
+    """Keys Jira still has, but whose Biz Domain and Backlog Source no longer name
+    any of the report's domains (e.g. TAX-221 moved from TDS-GL to TDS-Credit).
+
+    Those rows left the report for a reason, so they are archived straight away
+    instead of waiting for a second sync to confirm they are gone.
+    """
+    keys = sorted({k for k in keys if k})
+    if not keys:
+        return set()
+    skill = _load_skill()
+    hierarchy = sys.modules["export_hierarchy"]
+    skill.load_jira_env()
+    cfg = skill.load_config()
+    base = (os.getenv("JIRA_URL") or os.getenv("JIRA_SERVER_URL") or "").strip().rstrip("/")
+    auth = skill.build_auth_header()
+    if not auth or not base:
+        return set()
+    wanted = {
+        v.upper()
+        for label in REPORT_SPECS[report_kind]
+        for v in cfg["domains"].get(label, [label])
+    }
+    source_name = cfg.get("backlog_source_field_name", "backlog source").lower()
+    source_field = hierarchy.resolve_field_ids(base, auth, {source_name}).get(source_name)
+    domain_field = cfg.get("biz_domain_field")
+    fields = [f for f in (domain_field, source_field) if f]
+    gone = set()
+    for start in range(0, len(keys), NDP_BATCH):
+        jql = f"key in ({','.join(keys[start : start + NDP_BATCH])})"
+        for issue in skill.search_all(base, auth, jql, fields):
+            f = issue.get("fields") or {}
+            domain = hierarchy.field_text(f.get(domain_field)).strip().upper()
+            source = hierarchy.field_text(f.get(source_field)).split("->")[-1].strip().upper()
+            # A moved issue comes back under its new key: that is not this row's verdict.
+            if issue.get("key") in keys and domain not in wanted and source not in wanted:
+                gone.add(issue["key"])
+    return gone
 
 
 def fetch_report(report_kind: str, quarter: str) -> list[dict]:
@@ -250,7 +311,9 @@ def fetch_by_keys(keys: list[str], report_kind: str, quarter: str) -> dict[str, 
     ]
     extra = {"labels": "labels"}
     for name, field_id in (("biz_domain", cfg.get("biz_domain_field")),
-                           ("req_qtr", cfg.get("req_qtr_field"))):
+                           ("req_qtr", cfg.get("req_qtr_field")),
+                           ("approved_qtr", cfg.get("approved_qtr_field")),
+                           ("request_region", cfg.get("request_region_field"))):
         if field_id:
             extra[name] = field_id
             fields.append(field_id)

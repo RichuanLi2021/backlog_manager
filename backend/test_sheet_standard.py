@@ -92,6 +92,13 @@ def test_standard_layout():
     check(first["Update Status"] == "new since this file was exported", "Update Status lost")
     check(col["Package"] == col["Assignee"] + 1, "Package should sit right after Assignee")
     check(col["TPM Comment"] == col["IT Comment"] + 1, "TPM Comment should follow IT Comment")
+    check(col["Project Info"] + 1 == col["Priority"] and col["Priority"] + 1 == col["Backlog Key"],
+          "Project Info then Priority should sit just left of Backlog Key")
+    check(col["Developer"] == col["Backlog Key"] + 1 and col["Summary"] == col["Developer"] + 1,
+          "Developer should sit right after Backlog Key, before Summary")
+    check([col["Labels"], col["Req Qtr"], col["Approved Qtr"]] == [col["Summary"] + i for i in (1, 2, 3)],
+          "Labels, Req Qtr, Approved Qtr should follow Summary")
+    check("Issue Type" not in col and "Reporter" not in col, f"retired columns kept: {header}")
     check(ws.cell(row=3, column=col["IT Comment"]).value == "Need confirmation",
           "second row's comment did not move")
 

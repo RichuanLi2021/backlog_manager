@@ -28,11 +28,18 @@ export interface BacklogRow {
   priority: string
   biz_domain: string
   req_qtr: string
+  approved_qtr: string
   labels: string
+  project_info: string
   backlog_source: string
   est_h: number
   spent_h: number
+  /** Stale: Jira's view, unless a person overrode it. */
   archived: boolean
+  stale_override?: boolean | null
+  jira_archived?: boolean
+  /** Taken off the report by a person; hidden unless "Show removed" is on. */
+  removed?: boolean
   rank: number
   developer: string
   uat_eta: string
@@ -267,13 +274,13 @@ export const JIRA_FIELD_LABELS: Record<string, string> = {
   release: 'Release',
   release_title: 'Release Title',
   summary: 'Summary',
-  issue_type: 'Issue Type',
   assignee: 'Assignee',
-  reporter: 'Reporter',
   priority: 'Priority',
   biz_domain: 'Biz Domain',
   req_qtr: 'Req Qtr',
+  approved_qtr: 'Approved Qtr',
   labels: 'Labels',
+  project_info: 'Project Info',
   backlog_source: 'Backlog Source',
   est_h: 'Est h',
   spent_h: 'Spent h',
@@ -383,4 +390,51 @@ export interface SharePointUpdateResult {
   rows_added: number
   rows_flagged: number
   backup: string
+}
+
+export interface CapacitySettings {
+  developers: number
+  hours_per_day: number
+  days_per_week: number
+  weeks_per_month: number
+  months: number
+  /** 0..1: the share of the hours that is real work time. */
+  efficiency: number
+}
+
+export interface CapacityRegion {
+  region: string
+  est_hours: number
+  backlogs: number
+  unestimated: number
+}
+
+export interface CapacityView {
+  kind: string
+  quarter: string
+  settings: CapacitySettings
+  saved: boolean
+  inherited_from: string | null
+  updated_by: string
+  updated_at: string | null
+  gross_hours: number
+  capacity_hours: number
+  committed_hours: number
+  remaining_hours: number
+  regions: CapacityRegion[]
+}
+
+/** Send only what changes; follow_jira clears a stale override. */
+export interface BacklogFlagsPatch {
+  removed?: boolean
+  stale?: boolean
+  follow_jira?: boolean
+}
+
+export interface BacklogFlags {
+  key: string
+  archived: boolean
+  stale_override: boolean | null
+  jira_archived: boolean
+  removed: boolean
 }

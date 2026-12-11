@@ -6,14 +6,16 @@ from datetime import datetime
 from io import BytesIO
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from ..schemas import BacklogRow
 
-# The team's standard layout: NA_GL's columns, with Package after Assignee and the
-# old Comments split into IT Comment and TPM Comment. Every exported tab and every
-# priority-list tab the Updater rewrites follows it, and the on-screen grid too.
+# The team's standard layout: Project Info then Priority just before Backlog Key,
+# Developer right after it, Labels (quarter tags only), Req Qtr and Approved Qtr right after Summary, Package after Assignee, and the old Comments split into
+# IT Comment and TPM Comment. Issue Type and Reporter are no longer part of it. Every
+# exported tab and every priority-list tab the Updater rewrites follows it, and the
+# on-screen grid too.
 COLUMNS: list[tuple[str, str]] = [
     ("rank", "Rank"),
     ("release", "Release"),
@@ -23,18 +25,18 @@ COLUMNS: list[tuple[str, str]] = [
     ("uat_eta", "UAT ETA"),
     ("prod_eta", "PROD ETA"),
     ("ndp_deploy_date", "NDP Deploy Date"),
+    ("project_info", "Project Info"),
+    ("priority", "Priority"),
     ("key", "Backlog Key"),
+    ("developer", "Developer"),
     ("summary", "Summary"),
-    ("issue_type", "Issue Type"),
+    ("labels", "Labels"),
+    ("req_qtr", "Req Qtr"),
+    ("approved_qtr", "Approved Qtr"),
     ("status", "Status"),
     ("assignee", "Assignee"),
     ("package", "Package"),
-    ("developer", "Developer"),
-    ("reporter", "Reporter"),
-    ("priority", "Priority"),
     ("biz_domain", "Biz Domain"),
-    ("req_qtr", "Req Qtr"),
-    ("labels", "Labels"),
     ("backlog_source", "Backlog Source"),
     ("est_h", "Est h"),
     ("spent_h", "Spent h"),
@@ -47,6 +49,30 @@ NUMERIC = {"rank", "est_h", "spent_h"}
 
 HDR_FILL = PatternFill("solid", fgColor="4472C4")
 WHITE_BOLD = Font(bold=True, color="FFFFFF")
+
+# Thin lines around and between every cell of the table: Excel's Outline + Inside.
+_THIN = Side(style="thin", color="000000")
+GRID = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
+
+
+def draw_grid(ws, header_row: int = 1, last_col: int | None = None) -> None:
+    """Border the table from its header to its last filled row.
+
+    The width is the header's last titled column, so stray formatting further right
+    is not boxed in; the height stops at the last row holding anything.
+    """
+    if last_col is None:
+        titled = [c.column for c in ws[header_row] if c.value not in (None, "")]
+        last_col = max(titled, default=0)
+    if not last_col:
+        return
+    last_row = header_row
+    for row in ws.iter_rows(min_row=header_row, max_col=last_col):
+        if any(c.value not in (None, "") for c in row):
+            last_row = row[0].row
+    for row in ws.iter_rows(min_row=header_row, max_row=last_row, max_col=last_col):
+        for cell in row:
+            cell.border = GRID
 
 # Same palette the skill uses for NDP status cells.
 NDP_FILLS = {
@@ -96,6 +122,7 @@ def build_workbook(
 
         for index, (field, _) in enumerate(COLUMNS, start=1):
             ws.column_dimensions[get_column_letter(index)].width = _width(field)
+        draw_grid(ws, 1, len(COLUMNS))
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = f"A1:{get_column_letter(len(COLUMNS))}{ws.max_row}"
 

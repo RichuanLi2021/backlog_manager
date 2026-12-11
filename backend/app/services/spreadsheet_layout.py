@@ -30,14 +30,14 @@ JIRA_FIELDS = (
     "ndp_status",
     "ndp_deploy_date",
     "summary",
-    "issue_type",
     "status",
     "assignee",
-    "reporter",
     "priority",
     "biz_domain",
     "req_qtr",
+    "approved_qtr",
     "labels",
+    "project_info",
     "backlog_source",
     "est_h",
     "spent_h",
@@ -78,20 +78,30 @@ JIRA_ALIASES: dict[str, set[str]] = {
     "ndp_status": {"ndpstatus", "ndpstate"},
     "ndp_deploy_date": {"ndpdeploydate", "ndpdeploy", "ndpdate", "deploydate"},
     "summary": {"summary", "title", "backlogsummary", "description"},
-    "issue_type": {"issuetype", "type"},
     "status": {"status", "backlogstatus", "jirastatus", "currentstatus"},
     "assignee": {"assignee", "assignedto"},
-    "reporter": {"reporter", "requester", "requestedby"},
     "priority": {"priority", "jirapriority"},
     "biz_domain": {"bizdomain", "businessdomain", "domain"},
-    "req_qtr": {"reqqtr", "requestquarter", "requestedquarter", "requiredquarter"},
+    "req_qtr": {
+        "reqqtr", "requestqtr", "requestedqtr", "requestquarter", "requestedquarter",
+        "requiredquarter",
+    },
+    "approved_qtr": {"approvedqtr", "approvedquarter", "apprqtr"},
     "labels": {"labels", "label"},
+    "project_info": {"projectinfo", "project", "projectinformation", "projecttag", "projecttags"},
     "backlog_source": {"backlogsource", "source"},
     "est_h": {"esth", "esthours", "estimatedhours", "estimateh", "originalestimate", "estimate"},
     "spent_h": {"spenth", "spenthours", "timespent", "loggedhours", "actualhours"},
 }
 
 ALL_ALIASES: dict[str, set[str]] = {**USER_ALIASES, **JIRA_ALIASES}
+
+# Columns the standard layout no longer has. Standardising a working tab removes them
+# rather than keeping them as unrecognised extras.
+RETIRED_ALIASES: dict[str, set[str]] = {
+    "issue_type": {"issuetype", "type"},
+    "reporter": {"reporter", "requester", "requestedby"},
+}
 
 # Headers _norm() would erase, because they carry no letters or digits at all.
 SYMBOL_ALIASES = {"#": "rank", "##": "rank", "no.": "rank", "#no": "rank"}

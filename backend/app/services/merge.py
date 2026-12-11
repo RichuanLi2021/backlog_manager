@@ -18,12 +18,22 @@ ARCHIVE_AFTER_MISSING_SYNCS = 2
 SNAPSHOT_FIELDS = [
     "region", "domain", "release", "release_title", "ndp", "ndp_status",
     "ndp_deploy_date", "summary", "issue_type", "status", "assignee", "reporter",
-    "priority", "biz_domain", "req_qtr", "labels", "backlog_source", "est_h", "spent_h",
+    "priority", "biz_domain", "req_qtr", "approved_qtr", "labels", "project_info", "backlog_source", "est_h", "spent_h",
 ]
 
 
-def apply_snapshot(db: Session, report_kind: str, quarter: str, rows: list[dict]) -> dict:
-    """Upsert rows and archive keys Jira has omitted two syncs in a row."""
+def apply_snapshot(
+    db: Session,
+    report_kind: str,
+    quarter: str,
+    rows: list[dict],
+    left_domain: set[str] = frozenset(),
+) -> dict:
+    """Upsert rows and archive keys Jira has omitted two syncs in a row.
+
+    Keys in `left_domain` are ones Jira confirmed now belong to another domain; they
+    are archived on this sync rather than the next.
+    """
     now = datetime.now()
 
     for snap in db.scalars(
@@ -71,7 +81,8 @@ def apply_snapshot(db: Session, report_kind: str, quarter: str, rows: list[dict]
     for ident in missing:
         snap = existing[ident]
         snap.missing_streak = (snap.missing_streak or 0) + 1
-        if snap.missing_streak >= ARCHIVE_AFTER_MISSING_SYNCS and not snap.archived:
+        confirmed = snap.key in left_domain
+        if (snap.missing_streak >= ARCHIVE_AFTER_MISSING_SYNCS or confirmed) and not snap.archived:
             snap.archived = True
             archived += 1
 

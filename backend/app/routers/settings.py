@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -13,7 +12,6 @@ from ..config import SHAREPOINT_DIR, SHAREPOINT_WEB_URL
 from ..db import get_db
 from ..models import User
 from ..services import app_settings, excel_export, sharepoint
-from .users import require_admin
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -86,23 +84,19 @@ def get_settings(db: Session = Depends(get_db)):
     return _view(db)
 
 
-@router.put("/sharepoint", response_model=SettingsView, dependencies=[Depends(require_admin)])
+@router.put("/sharepoint", response_model=SettingsView)
 def put_sharepoint(body: SharePointSettings, db: Session = Depends(get_db)):
+    """Each person points the platform at their own SharePoint link and synced folder.
+
+    It only changes where this PC's platform looks, so there is no passphrase and no
+    check: the link and folder are saved as given. Whether the folder is really there
+    shows in the response (sharepoint_folder_found), and in the Updater.
+    """
     url = body.web_url.strip()
-    if url and not url.lower().startswith(("https://", "http://")):
-        raise HTTPException(status_code=400, detail="The SharePoint link must start with https://")
-    folder = body.local_dir.strip().strip('"')
-    if folder and not Path(folder).is_dir():
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"{folder} is not a folder on this PC. Use the OneDrive-synced GL_BL folder "
-                "(SharePoint > Add shortcut to My files), or leave it empty to search for it."
-            ),
-        )
-    by = "admin"
-    app_settings.put(db, app_settings.WEB_URL, url if url and url != SHAREPOINT_WEB_URL else None, by)
-    app_settings.put(db, app_settings.LOCAL_DIR, folder or None, by)
+    # "Copy as path" in File Explorer wraps the path in quotes.
+    folder = body.local_dir.strip().strip('"').strip()
+    app_settings.put(db, app_settings.WEB_URL, url if url and url != SHAREPOINT_WEB_URL else None, "")
+    app_settings.put(db, app_settings.LOCAL_DIR, folder or None, "")
     return _view(db)
 
 

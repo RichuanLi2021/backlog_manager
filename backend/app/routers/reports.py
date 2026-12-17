@@ -396,6 +396,36 @@ def export_report(
     )
 
 
+def report_sheets(kind: str) -> list[str]:
+    """Every region sheet a report has, in tab order, whether or not it holds rows.
+
+    A sheet is <region>_<domain>: GL -> NA_GL, LAC_GL; AR_GL -> all six.
+    """
+    domains = {d.removeprefix("TDS-") for d in REPORT_SPECS[kind]}
+    return [s for s in SHEET_ORDER if s.split("_", 1)[1] in domains]
+
+
+@router.get("/reports/{kind}/{quarter}/template")
+def download_template(kind: str, quarter: str):
+    """The quarter's spreadsheet with headers and tabs but no backlogs.
+
+    Named the way the Updater's SharePoint folder expects
+    (GL_2027Q1_updated_<today>.xlsx), so dropped into GL_BL\\<quarter>\\Updated it is
+    picked up, and Update fills it. Needs no data, so it works on a fresh clone.
+    """
+    if kind not in REPORT_SPECS:
+        raise HTTPException(status_code=404, detail=f"unknown report kind: {kind}")
+    if not QUARTER_PATTERN.match(quarter):
+        raise HTTPException(status_code=400, detail=f"not a quarter: {quarter}")
+    data = excel_export.build_template(kind, quarter, report_sheets(kind))
+    filename = f"{kind}_{quarter}_updated_{datetime.now():%Y_%m_%d}.xlsx"
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/reports/{kind}/{quarter}/tree", response_model=list[TreeSheet])
 def get_tree(
     kind: str,

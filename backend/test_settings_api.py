@@ -102,31 +102,46 @@ def run(port):
     print(f"columns: order saved without sign-in, used by exports, widths ignored; reset restores {standard_header[:2]}")
 
     # ---- SharePoint location -------------------------------------------------------
+    # Each PC sets its own: no passphrase, and saved as given, not checked.
     url = "https://example.sharepoint.com/sites/Team/Shared%20Documents/{quarter}"
-    check(call(port, "PUT", "/settings/sharepoint", {"web_url": url}).get("__error__") in (401, 403),
-          "the SharePoint link changed without the admin passphrase")
-    check(call(port, "PUT", "/settings/sharepoint", {"web_url": "not a link"}, admin=True)
-          .get("__error__") == 400, "a link without https:// was accepted")
-    check(call(port, "PUT", "/settings/sharepoint", {"web_url": url, "local_dir": str(WORK / "missing")},
-               admin=True).get("__error__") == 400, "a folder that does not exist was accepted")
+    missing = WORK / "not-synced-yet"
+    early = call(port, "PUT", "/settings/sharepoint", {"web_url": url, "local_dir": f'"{missing}"'})
+    check(early.get("sharepoint_web_url") == url and early.get("sharepoint_dir") == str(missing),
+          f"the link and a not-yet-synced folder should be saved as given: {early}")
+    check(early.get("sharepoint_folder_found") is None, "a folder that is not there was reported found")
     folder = WORK / "GL_BL"
     (folder / "2026Q4" / "Updated").mkdir(parents=True)
-    saved = call(port, "PUT", "/settings/sharepoint", {"web_url": url, "local_dir": str(folder)}, admin=True)
-    check(saved.get("sharepoint_web_url") == url and saved["sharepoint_folder_found"] == str(folder),
-          f"SharePoint settings not saved: {saved}")
+    saved = call(port, "PUT", "/settings/sharepoint", {"web_url": url, "local_dir": str(folder)})
+    check(saved.get("sharepoint_folder_found") == str(folder), f"SharePoint folder not used: {saved}")
     listing = call(port, "GET", "/sharepoint/GL/2026Q4")
     check(listing.get("web_url") == url.format(quarter="2026Q4"), f"web link not used: {listing.get('web_url')}")
     check(listing.get("folder") == str(folder / "2026Q4" / "Updated") and listing.get("found"),
           f"the saved folder should be the one used: {listing.get('folder')}")
-    back = call(port, "PUT", "/settings/sharepoint", {"web_url": "", "local_dir": ""}, admin=True)
+    back = call(port, "PUT", "/settings/sharepoint", {"web_url": "", "local_dir": ""})
     check(back["sharepoint_web_url"] == back["sharepoint_web_url_default"] and back["sharepoint_dir"] == "",
           "reset should bring the defaults back")
-    print("sharepoint: admin only, link and folder validated, used by the Updater, reset works")
+    print("sharepoint: no passphrase, saved as given (even before it syncs), used by the Updater")
+
+    # ---- the blank template ----------------------------------------------------------
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/reports/GL/2027Q1/template", timeout=60) as r:
+        disposition = r.headers.get("Content-Disposition", "")
+        book = load_workbook(BytesIO(r.read()))
+    check('filename="GL_2027Q1_updated_' in disposition,
+          f"the template should be named the way the folder scan expects: {disposition}")
+    tabs = [ws.title for ws in book.worksheets if ws.title != "about"]
+    check(tabs == ["Q1_NA_GL_Priority_List", "Q1_LAC_GL_Priority_List"], f"GL template tabs: {tabs}")
+    check(all(book[t].max_row == 1 for t in tabs), "the template should have headers only")
+    check([c.value for c in book[tabs[0]][1]][:2] == standard_header[:2], "template header is not the layout")
+    data = call(port, "GET", "/reports/AR_GL/2027Q1/template", raw=True)
+    six = [ws.title for ws in load_workbook(BytesIO(data)).worksheets if ws.title != "about"]
+    check(len(six) == 6, f"AR_GL should have all six region tabs: {six}")
+    check(call(port, "GET", "/reports/XX/2027Q1/template").get("__error__") == 404, "unknown report accepted")
+    print(f"template: {tabs} headers only, AR_GL has {len(six)} tabs")
 
 
 def main():
     if not ADMIN_KEY:
-        print("ADMIN_KEY is not set in backend/.env; cannot test admin-only settings")
+        print("ADMIN_KEY is not set in backend/.env; it is needed to add the test user")
         return 1
     shutil.copy(HERE / "backlog.db", WORK / "copy.db")
     port = free_port()

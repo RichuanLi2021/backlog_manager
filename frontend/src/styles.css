@@ -2000,3 +2000,11 @@ table.grid.layout-grid td.editable input {
 .error-text {
   color: var(--danger);
 }
+
+/* Updater: link to the blank template under the upload drop zone */
+.template-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}

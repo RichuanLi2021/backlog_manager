@@ -45,13 +45,18 @@ export default function UsersPage() {
     setError(null)
     try {
       const s = await saveSharePointSettings(
-        adminKey,
         reset ? '' : spDraft.url.trim(),
         reset ? '' : spDraft.dir.trim(),
       )
       setSettings(s)
       setSpDraft(null)
-      setSpNote(reset ? 'Back to the defaults.' : 'Saved. The Updater uses it from now on.')
+      setSpNote(
+        reset
+          ? 'Back to the defaults.'
+          : s.sharepoint_dir && !s.sharepoint_folder_found
+            ? 'Saved. That folder is not on this PC yet; the Updater will find it once OneDrive has synced it.'
+            : 'Saved. The Updater uses it from now on.',
+      )
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -222,8 +227,9 @@ export default function UsersPage() {
         <div className="card sharepoint-settings">
           <h2>SharePoint location</h2>
           <div className="meta">
-            Where the quarter's working spreadsheets live. Use <code>{'{quarter}'}</code> in the
-            link for the quarter (e.g. 2027Q1).
+            Where this PC finds the quarter's working spreadsheets. It only affects the
+            platform running on this PC, so set your own; no passphrase needed. Use{' '}
+            <code>{'{quarter}'}</code> in the link for the quarter (e.g. 2027Q1).
             {settings.sharepoint_updated_at &&
               ` Last changed ${formatSyncTime(settings.sharepoint_updated_at)}.`}
           </div>
@@ -274,9 +280,15 @@ export default function UsersPage() {
               </dd>
               <dt>Synced folder</dt>
               <dd>
-                {settings.sharepoint_folder_found ?? (
-                  <span className="error-text">Not found on this PC</span>
-                )}
+                {settings.sharepoint_folder_found ??
+                  (settings.sharepoint_dir ? (
+                    <>
+                      {settings.sharepoint_dir}{' '}
+                      <span className="error-text">(not on this PC yet)</span>
+                    </>
+                  ) : (
+                    <span className="error-text">Not found on this PC</span>
+                  ))}
                 <span className="muted">
                   {settings.sharepoint_dir ? ' (set here)' : ' (found automatically)'}
                 </span>
@@ -291,12 +303,9 @@ export default function UsersPage() {
                   setSpNote(null)
                   setSpDraft({ url: settings.sharepoint_web_url, dir: settings.sharepoint_dir })
                 }}
-                disabled={!unlocked}
-                title={unlocked ? '' : 'Unlock admin to change it'}
               >
                 Change
               </button>
-              {!unlocked && <span className="muted">Unlock admin to change it.</span>}
               {spNote && <span className="muted">{spNote}</span>}
             </div>
           )}

@@ -112,14 +112,23 @@ def priority_tab(sheet: str, quarter: str) -> str:
 
 
 def build_workbook(
-    rows: list[BacklogRow], about: list[tuple[str, str]], quarter: str = ""
+    rows: list[BacklogRow],
+    about: list[tuple[str, str]],
+    quarter: str = "",
+    sheets: list[str] | None = None,
 ) -> bytes:
+    """One tab per region sheet, in the standard layout.
+
+    `sheets` names the tabs to make, in order, even ones with no rows: that is how
+    the blank template gets every region of its report. Left out, the tabs are the
+    sheets the rows come from.
+    """
     wb = Workbook()
     wb.remove(wb.active)
     columns = standard_columns()
     ndp_status_col = [field for field, _ in columns].index("ndp_status") + 1
 
-    for sheet in dict.fromkeys(r.sheet for r in rows):
+    for sheet in sheets or dict.fromkeys(r.sheet for r in rows):
         ws = wb.create_sheet(priority_tab(sheet, quarter) if quarter else sheet[:31])
         ws.append([header for _, header in columns])
         for cell in ws[1]:
@@ -149,3 +158,28 @@ def build_workbook(
     buffer = BytesIO()
     wb.save(buffer)
     return buffer.getvalue()
+
+
+def build_template(kind: str, quarter: str, sheets: list[str]) -> bytes:
+    """The report's spreadsheet with no backlogs in it: headers and tabs only.
+
+    For a team member starting out (a fresh clone, or a quarter nobody has a file for):
+    put it in the quarter's SharePoint folder, or upload it, and the Updater's Update
+    adds every backlog to it, because to the Updater they are all new rows.
+    """
+    return build_workbook(
+        [],
+        [
+            ("Report", f"{kind} - {quarter}"),
+            ("Contents", "Template: the standard layout with no backlogs yet"),
+            (
+                "Next step",
+                f"Put this file in GL_BL\\{quarter}\\Updated (or upload it on the Spreadsheet "
+                "updater page), scan it there and press Update: every backlog the platform "
+                "has for the quarter is added. Run Update from Jira on the report first if "
+                "the platform has no backlogs yet.",
+            ),
+        ],
+        quarter=quarter,
+        sheets=sheets,
+    )

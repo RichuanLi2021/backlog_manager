@@ -587,9 +587,18 @@ widths you drag on the dashboard stay in your browser (`localStorage`) and never
 file. **Reset columns** goes back to the order above and clears your browser's widths.
 
 **SharePoint location.** The Users page shows the SharePoint link (`{quarter}` is filled
-in) and the synced GL_BL folder the platform reads and writes. With admin unlocked,
-**Change** sets either one; empty fields fall back to `SHAREPOINT_WEB_URL` /
-`SHAREPOINT_DIR` in `.env`, or to searching the usual OneDrive locations.
+in) and the synced GL_BL folder the platform reads and writes. It only affects the
+platform running on that PC, so anyone can **Change** it, with no passphrase; both are
+saved exactly as typed, and the page says if the folder is not on the PC yet. Empty
+fields fall back to `SHAREPOINT_WEB_URL` / `SHAREPOINT_DIR` in `.env`, or to searching
+the usual OneDrive locations.
+
+**Starting from the template.** A fresh clone, or a quarter nobody has a file for yet, has
+no spreadsheet to update. The Spreadsheet updater offers **Template**: the report's
+workbook with headers and every region's Priority_List tab but no backlogs, already named
+`<kind>_<quarter>_updated_<today>.xlsx`. Save it into `GL_BL\<quarter>\Updated` (or drop
+it on **Upload a file**), scan it and press **Update**: every live backlog is added. Run
+**Update from Jira** on the report first if the platform has no backlogs yet.
 
 **Labels** holds only quarter tags (`2027Q1`, `2026Q4, 2027Q1`); every other Jira label (e.g.
 `BR_TAX_REFORM`) goes to **Project Info**. A backlog with no quarter label has Labels empty.

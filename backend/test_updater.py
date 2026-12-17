@@ -321,6 +321,47 @@ def test_new_rows_get_every_jira_column():
     print("new rows: written in full even when one column is ticked; existing rows scoped")
 
 
+def test_the_blank_template_is_filled_by_update():
+    """A fresh clone has no spreadsheet: the template (headers and region tabs only)
+    is put in the folder, and Update adds every live backlog to the right tab."""
+    template = excel_export.build_template("GL", "2027Q1", ["NA_GL", "LAC_GL"])
+    blank = load_workbook(BytesIO(template))
+    check(blank.sheetnames[:2] == ["Q1_NA_GL_Priority_List", "Q1_LAC_GL_Priority_List"],
+          f"template tabs: {blank.sheetnames}")
+    check(all(blank[t].max_row == 1 for t in blank.sheetnames[:2]), "the template should hold no rows")
+    check([c.value for c in blank[blank.sheetnames[0]][1]] == [t for _, t in excel_export.COLUMNS],
+          "the template header should be the standard layout")
+
+    rows = [
+        row("CISGL-3001", summary="First NA", status="50-BacklogAccepted", est_h=16.0),
+        row("CISGL-3002", summary="Second NA"),
+        row("WBRCC-77", sheet="LAC_GL", region="LAC", summary="A LAC one"),
+        row("CISGL-3003", summary="Stale one", archived=True),
+    ]
+    updated, plan = build_updated_workbook(
+        template, "GL_2027Q1_updated_2026_12_16.xlsx", rows, "GL", "2027Q1", None
+    )
+    out = load_workbook(BytesIO(updated))
+    keys = {}
+    for tab in ("Q1_NA_GL_Priority_List", "Q1_LAC_GL_Priority_List"):
+        ws = out[tab]
+        col = by_header(ws)
+        keys[tab] = {
+            ws.cell(row=r, column=col["Backlog Key"]).value: r for r in range(2, ws.max_row + 1)
+            if ws.cell(row=r, column=col["Backlog Key"]).value
+        }
+    na, lac = keys["Q1_NA_GL_Priority_List"], keys["Q1_LAC_GL_Priority_List"]
+    check(set(na) == {"CISGL-3001", "CISGL-3002"} and set(lac) == {"WBRCC-77"},
+          f"every live backlog should land on its region tab, stale ones left out: {keys}")
+    ws = out["Q1_NA_GL_Priority_List"]
+    col = by_header(ws)
+    first = na.get("CISGL-3001")
+    check(first is not None and ws.cell(row=first, column=col["Summary"]).value == "First NA"
+          and ws.cell(row=first, column=col["Status"]).value == "50-BacklogAccepted",
+          "a template row was written without its details")
+    print(f"template: blank tabs filled by Update ({len(plan.new_rows)} added), stale left out")
+
+
 def test_labels_keep_only_quarters():
     from app.services.jira_sync import split_labels
     for raw, want in (
@@ -474,6 +515,7 @@ def main():
         test_only_chosen_columns_are_touched,
         test_dashboard_values_fill_the_file_but_never_blank_it,
         test_new_rows_get_every_jira_column,
+        test_the_blank_template_is_filled_by_update,
         test_labels_keep_only_quarters,
         test_ndp_status_cells_are_painted_by_status,
         test_routine_releases_are_excluded,

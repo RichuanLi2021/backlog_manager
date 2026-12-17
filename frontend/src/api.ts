@@ -367,13 +367,16 @@ export const resetCapacity = (kind: string, quarter: string, authorEmail: string
 
 export const getSettings = () => request<SettingsView>('/settings')
 
-/** Admin only. Empty strings go back to the defaults. */
-export const saveSharePointSettings = (key: string, webUrl: string, localDir: string) =>
+/** This PC's own SharePoint link and synced folder. Saved as given; empty = default. */
+export const saveSharePointSettings = (webUrl: string, localDir: string) =>
   request<SettingsView>('/settings/sharepoint', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key },
     body: JSON.stringify({ web_url: webUrl, local_dir: localDir }),
   })
+
+/** The report's blank spreadsheet: headers and region tabs, no backlogs. */
+export const templateUrl = (kind: string, quarter: string) =>
+  `/api/reports/${kind}/${quarter}/template`
 
 /** The dashboard's column order, for everyone. Anyone may save; no sign-in. */
 export const saveColumnOrder = (fields: string[]) =>

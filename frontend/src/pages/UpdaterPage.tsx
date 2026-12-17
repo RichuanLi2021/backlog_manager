@@ -9,6 +9,7 @@ import {
   openSharePointFile,
   planFileRefresh,
   scanSharePointFile,
+  templateUrl,
   updateSharePointFile,
 } from '../api'
 import IdentityPrompt from '../components/IdentityPrompt'
@@ -130,10 +131,19 @@ function SharePointPanel({
           </li>
         </ol>
         <div className="muted">
-          Looked in: {folder.searched.join(', ') || 'nowhere configured'}. A different
-          location can be set with <code>SHAREPOINT_DIR</code> in <code>backend/.env</code>.
+          Looked in: {folder.searched.join(', ') || 'nowhere configured'}. If your synced
+          folder is somewhere else, set it under <strong>Users &gt; SharePoint location</strong>.
         </div>
-        <button onClick={onReload}>Check again</button>
+        <div className="edit-bar">
+          <button onClick={onReload}>Check again</button>
+          <a
+            className="button"
+            href={templateUrl(kind, quarter)}
+            title="The blank spreadsheet: put it in the folder once it is synced, or use Upload a file"
+          >
+            Download template
+          </a>
+        </div>
       </div>
     )
   }
@@ -169,9 +179,21 @@ function SharePointPanel({
           >
             Import report
           </button>
+          <a
+            className="button"
+            href={templateUrl(kind, quarter)}
+            title="The blank spreadsheet, already named for this folder"
+          >
+            Download template
+          </a>
           <button onClick={onReload} disabled={busy}>
             Refresh
           </button>
+        </div>
+        <div className="muted">
+          Or download the template, save it into the folder above as it is named, press{' '}
+          <strong>Refresh</strong>, then scan and <strong>Update</strong>: every backlog is
+          added to it.
         </div>
         <input
           ref={importPicker}
@@ -199,6 +221,12 @@ function SharePointPanel({
         <code>{folder.folder}</code>
         <a href={folder.web_url} target="_blank" rel="noreferrer">
           Open in SharePoint
+        </a>
+        <a
+          href={templateUrl(kind, quarter)}
+          title="The blank spreadsheet (headers and region tabs, no backlogs). Put it in this folder and Update fills it."
+        >
+          Template
         </a>
         <button
           onClick={onReload}
@@ -650,6 +678,17 @@ export default function UpdaterPage() {
                   </>
                 )}
               </div>
+              )}
+              {source === 'upload' && (
+                <div className="template-row">
+                  <span className="muted">No spreadsheet yet?</span>
+                  <a
+                    href={templateUrl(kind, quarter)}
+                    title="Headers and region tabs, no backlogs. Drop it back here and Update fills it."
+                  >
+                    Template
+                  </a>
+                </div>
               )}
             </div>
             <input

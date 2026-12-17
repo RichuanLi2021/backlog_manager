@@ -13,8 +13,12 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import PatternFill
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from app.services import app_settings, excel_export  # noqa: E402
 from app.services.excel_export import COLUMNS  # noqa: E402
 from app.services.sheet_standard import describe, standardize  # noqa: E402
+
+# These checks are about the standard order, whatever order people saved in the UI.
+excel_export.standard_columns = lambda: COLUMNS
 
 failures: list[str] = []
 YELLOW = PatternFill("solid", fgColor="FFFF00")
@@ -146,6 +150,35 @@ def test_a_file_without_priority_tabs_is_standardised_whole():
     print(f"region-only file: {notes[0]}")
 
 
+def test_a_saved_order_moves_the_columns(data: bytes):
+    """A column order saved on the report page reshapes the tab, values and all."""
+    fields = [f for f, _ in COLUMNS]
+    fields.remove("developer")
+    fields.insert(0, "developer")  # Developer first
+    fields.remove("est_h")
+    fields.append("est_h")  # Est h last
+    custom = app_settings.merge_order(fields, COLUMNS)
+    excel_export.standard_columns = lambda: custom
+    try:
+        moved, notes = standardize(data, "GL.xlsx")
+        ws = load_workbook(BytesIO(moved))["Q4_NA_GL_Priority_List"]
+        header = [c.value for c in ws[1] if c.value]
+        check(header[0] == "Developer", f"Developer should be first: {header[:3]}")
+        check(header.index("Est h") == len(COLUMNS) - 1, f"Est h should end the standard columns: {header}")
+        col = {h: i + 1 for i, h in enumerate(header)}
+        check(ws.cell(row=2, column=col["Developer"]).value == "divya", "Developer value did not move")
+        check(ws.cell(row=2, column=col["Est h"]).value == 40, "Est h value did not move")
+        check(any("reorders" in n for n in notes), f"the move should be reported: {notes}")
+    finally:
+        excel_export.standard_columns = lambda: COLUMNS
+    # Names it does not know are ignored, and a column it leaves out keeps its place.
+    partial = [f for f, _ in app_settings.merge_order(["summary", "bogus", "key"], COLUMNS)]
+    check(partial.index("summary") < partial.index("key")
+          and sorted(partial) == sorted(f for f, _ in COLUMNS),
+          f"partial order should keep its own order and every column: {partial}")
+    print("saved order: Developer first, Est h last, values moved with them")
+
+
 def main():
     data = None
     try:
@@ -153,6 +186,7 @@ def main():
     except Exception as exc:
         failures.append(f"test_standard_layout raised {type(exc).__name__}: {exc}")
     for test, args in ((test_second_pass_changes_nothing, (data,)),
+                       (test_a_saved_order_moves_the_columns, (data,)),
                        (test_a_file_without_priority_tabs_is_standardised_whole, ())):
         try:
             if data is not None or not args:

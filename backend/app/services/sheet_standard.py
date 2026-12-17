@@ -1,6 +1,7 @@
 """Put a working tab into the team's standard layout without losing anything in it.
 
-The standard is `excel_export.COLUMNS`: NA_GL's columns, Package after Assignee, and
+The standard is `excel_export.standard_columns()` (COLUMNS in the order saved on the
+report page, if one was): NA_GL's columns, Package after Assignee, and
 the old Comments split into IT Comment and TPM Comment. Circulated tabs drift from
 it — columns reordered, Package inserted, Comments still in one piece — so before a
 tab is updated it is rearranged into that order:
@@ -23,7 +24,7 @@ from io import BytesIO
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
-from .excel_export import COLUMNS
+from . import excel_export
 from .spreadsheet_layout import (
     ALL_ALIASES,
     JIRA_FIELDS,
@@ -58,7 +59,9 @@ def _column_empty(sheet: SheetLayout, column: int) -> bool:
     )
 
 
-def plan_order(sheet: SheetLayout) -> tuple[list[int | None], list[str], list[str]]:
+def plan_order(
+    sheet: SheetLayout, columns: list[tuple[str, str]] | None = None
+) -> tuple[list[int | None], list[str], list[str]]:
     """The standard arrangement of one tab.
 
     Returns the old column number to place in each new position (None for a column
@@ -77,7 +80,7 @@ def plan_order(sheet: SheetLayout) -> tuple[list[int | None], list[str], list[st
     titles: list[str] = []
     notes: list[str] = []
     used: set[int] = set()
-    for field, title in COLUMNS:
+    for field, title in columns or excel_export.standard_columns():
         column = found.get(field)
         order.append(column)
         titles.append(title)
@@ -124,8 +127,9 @@ def describe(data: bytes, filename: str) -> list[str]:
     """What standardising would do, one line per tab that needs it."""
     layout = read_layouts(data, filename, JIRA_FIELDS + USER_FIELDS, ALL_ALIASES)
     lines = []
+    columns = excel_export.standard_columns()
     for sheet in active_tabs(layout.sheets):
-        _, _, notes = plan_order(sheet)
+        _, _, notes = plan_order(sheet, columns)
         if notes:
             lines.append(f"{sheet.name}: " + "; ".join(notes))
     return lines
@@ -134,8 +138,9 @@ def describe(data: bytes, filename: str) -> list[str]:
 def standardize(data: bytes, filename: str) -> tuple[bytes, list[str]]:
     """The workbook with every working tab in the standard layout, and what changed."""
     layout = read_layouts(data, filename, JIRA_FIELDS + USER_FIELDS, ALL_ALIASES)
+    columns = excel_export.standard_columns()
     plans = {
-        sheet.name: (sheet, *plan_order(sheet)) for sheet in active_tabs(layout.sheets)
+        sheet.name: (sheet, *plan_order(sheet, columns)) for sheet in active_tabs(layout.sheets)
     }
     todo = {name: p for name, p in plans.items() if p[3]}
     if not todo:
@@ -144,14 +149,16 @@ def standardize(data: bytes, filename: str) -> tuple[bytes, list[str]]:
     wb = load_workbook(BytesIO(data))
     lines = []
     for name, (sheet, order, titles, notes) in todo.items():
-        _rearrange(wb[name], sheet.header_row, order, titles)
+        _rearrange(wb[name], sheet.header_row, order, titles, [f for f, _ in columns])
         lines.append(f"{name}: " + "; ".join(notes))
     buffer = BytesIO()
     wb.save(buffer)
     return buffer.getvalue(), lines
 
 
-def _rearrange(ws, header_row: int, order: list[int | None], titles: list[str]):
+def _rearrange(
+    ws, header_row: int, order: list[int | None], titles: list[str], fields: list[str]
+):
     last_row = ws.max_row
     old_width = ws.max_column
 
@@ -171,7 +178,6 @@ def _rearrange(ws, header_row: int, order: list[int | None], titles: list[str]):
             for r in range(1, last_row + 1)
         ]
 
-    fields = [f for f, _ in COLUMNS]
     for position, column in enumerate(order, start=1):
         letter = get_column_letter(position)
         if column is not None:

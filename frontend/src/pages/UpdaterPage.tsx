@@ -14,6 +14,7 @@ import {
 import IdentityPrompt from '../components/IdentityPrompt'
 import { formatSyncTime, ndpStatusClass } from '../ndp'
 import {
+  FIELD_LABELS,
   JIRA_FIELD_LABELS,
   type FileProgress,
   type FileUpdatePlan,
@@ -255,7 +256,10 @@ function ProgressPanel({ progress }: { progress: FileProgress }) {
   )
 }
 
-const FIELDS = Object.keys(JIRA_FIELD_LABELS)
+// Jira's columns, then the ones people fill in on the dashboard (comments, ETAs, ...).
+const COLUMN_LABELS: Record<string, string> = { ...JIRA_FIELD_LABELS, ...FIELD_LABELS }
+const DASHBOARD_FIELDS = new Set<string>(Object.keys(FIELD_LABELS))
+const FIELDS = Object.keys(COLUMN_LABELS)
 const ALL_SHEETS = 'ALL'
 
 /** Movement people track week to week, called out separately from other drift. */
@@ -670,8 +674,10 @@ export default function UpdaterPage() {
                 {source === 'sharepoint'
                   ? 'The file is updated where it is, so every link to it keeps working. '
                   : 'The same workbook, '}
-                with the Jira columns brought forward. Rank, Developer, UAT ETA, PROD ETA,
-                Comments, and any highlighting are left exactly as they are, and an{' '}
+                with the Jira columns brought forward and the values saved on the dashboard
+                (rank, developer, ETAs, comments, package) written in. A dashboard cell left
+                blank never clears text typed in the file. The columns follow the dashboard's
+                saved column order, highlighting is kept, and an{' '}
                 <strong>update log</strong> sheet records every cell that moved.
               </div>
             </div>
@@ -799,16 +805,24 @@ export default function UpdaterPage() {
                 ))}
               </select>
               {staleFields.length === 0 ? (
-                <span className="muted">No Jira column in this file is out of date.</span>
+                <span className="muted">Nothing in this file is out of date.</span>
               ) : (
                 staleFields.map((name) => (
-                  <label className="chip" key={name}>
+                  <label
+                    className={`chip${DASHBOARD_FIELDS.has(name) ? ' chip-dashboard' : ''}`}
+                    key={name}
+                    title={
+                      DASHBOARD_FIELDS.has(name)
+                        ? 'Typed on the dashboard: written into the file where the dashboard has a value'
+                        : 'From Jira'
+                    }
+                  >
                     <input
                       type="checkbox"
                       checked={chosen.has(name)}
                       onChange={() => toggleField(name)}
                     />
-                    {JIRA_FIELD_LABELS[name] ?? name} ({plan.field_counts[name]})
+                    {COLUMN_LABELS[name] ?? name} ({plan.field_counts[name]})
                   </label>
                 ))
               )}

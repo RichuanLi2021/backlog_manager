@@ -44,6 +44,19 @@ COLUMNS: list[tuple[str, str]] = [
     ("tpm_comment", "TPM Comment"),
 ]
 
+
+
+def standard_columns() -> list[tuple[str, str]]:
+    """COLUMNS in the order people saved on the report page, if they saved one.
+
+    Read on every call, so a saved order applies to the next export or Update
+    spreadsheet without a restart. COLUMNS stays the default and the full set.
+    """
+    from .app_settings import column_order  # late: app_settings reads the database
+
+    return column_order(COLUMNS)
+
+
 WIDE = {"release_title", "summary", "comments", "tpm_comment"}
 NUMERIC = {"rank", "est_h", "spent_h"}
 
@@ -93,9 +106,6 @@ def _width(field: str) -> int:
     return 18
 
 
-NDP_STATUS_COL = [field for field, _ in COLUMNS].index("ndp_status") + 1
-
-
 def priority_tab(sheet: str, quarter: str) -> str:
     """'NA_GL' in 2026Q4 -> 'Q4_NA_GL_Priority_List', the tab the team works in."""
     return f"{quarter[-2:]}_{sheet}_Priority_List"[:31]
@@ -106,25 +116,27 @@ def build_workbook(
 ) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
+    columns = standard_columns()
+    ndp_status_col = [field for field, _ in columns].index("ndp_status") + 1
 
     for sheet in dict.fromkeys(r.sheet for r in rows):
         ws = wb.create_sheet(priority_tab(sheet, quarter) if quarter else sheet[:31])
-        ws.append([header for _, header in COLUMNS])
+        ws.append([header for _, header in columns])
         for cell in ws[1]:
             cell.fill = HDR_FILL
             cell.font = WHITE_BOLD
 
         for row in (r for r in rows if r.sheet == sheet):
-            ws.append([getattr(row, field) for field, _ in COLUMNS])
+            ws.append([getattr(row, field) for field, _ in columns])
             fill = NDP_FILLS.get((row.ndp_status or "").strip())
             if fill:
-                ws.cell(row=ws.max_row, column=NDP_STATUS_COL).fill = fill
+                ws.cell(row=ws.max_row, column=ndp_status_col).fill = fill
 
-        for index, (field, _) in enumerate(COLUMNS, start=1):
+        for index, (field, _) in enumerate(columns, start=1):
             ws.column_dimensions[get_column_letter(index)].width = _width(field)
-        draw_grid(ws, 1, len(COLUMNS))
+        draw_grid(ws, 1, len(columns))
         ws.freeze_panes = "A2"
-        ws.auto_filter.ref = f"A1:{get_column_letter(len(COLUMNS))}{ws.max_row}"
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{ws.max_row}"
 
     info = wb.create_sheet("about")
     for label, value in [*about, ("Exported", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))]:

@@ -172,6 +172,20 @@ class NdpState(Base):
     checked_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
 
+class AppSetting(Base):
+    """Platform-wide settings people change in the UI (see services/app_settings.py).
+
+    The value is JSON. A missing row means the built-in default from config.py.
+    """
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_by: Mapped[str] = mapped_column(String(200), default="")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, default=None)
+
+
 class BacklogOverride(Base):
     """A person's call on one backlog of a report, kept apart from the Jira snapshot
     so a sync never undoes it.

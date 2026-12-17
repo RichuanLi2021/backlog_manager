@@ -16,25 +16,25 @@ import {
   type AnalyzedRow,
   type CompareWith,
   type EditableField,
-  type EditableRole,
   type FileUpdatePlan,
   type SnapshotInfo,
   type UserInfo,
 } from '../types'
 
-const ROLES: EditableRole[] = ['SE', 'TPM', 'DEV']
 const FIELDS = Object.keys(FIELD_LABELS) as EditableField[]
 const ALL_SHEETS = 'ALL'
 
 const BASELINES: { id: CompareWith; label: string; hint: string }[] = [
   {
+    id: 'SAVED',
+    label: 'The table as last saved',
+    hint: 'What the report page shows now: live Jira data with the values people last saved.',
+  },
+  {
     id: 'LIVE',
     label: 'Latest backlog report',
-    hint: 'The live Jira pull, with no snapshot over it. Everything the file says shows as incoming.',
+    hint: 'The live Jira pull, with nothing saved over it. Everything the file says shows as incoming.',
   },
-  { id: 'SE', label: 'SE View', hint: "The System Engineer group's most recent save." },
-  { id: 'TPM', label: 'TPM View', hint: "The TPM group's most recent save." },
-  { id: 'DEV', label: 'DEV View', hint: "The Developer group's most recent save." },
 ]
 
 type Filter = 'CHANGES' | 'IDENTICAL'
@@ -58,8 +58,7 @@ export default function AnalyzerPage() {
 
   const [editor, setEditor] = useState<UserInfo | null>(null)
   const [promptOpen, setPromptOpen] = useState(false)
-  const [role, setRole] = useState<EditableRole>('SE')
-  const [baseline, setBaseline] = useState<CompareWith>('LIVE')
+  const [baseline, setBaseline] = useState<CompareWith>('SAVED')
   const [file, setFile] = useState<File | null>(null)
   const [over, setOver] = useState(false)
 
@@ -75,24 +74,12 @@ export default function AnalyzerPage() {
   // Set once the reviewer asks to see their own workbook with the changes in it.
   const [filePlan, setFilePlan] = useState<FileUpdatePlan | null>(null)
 
-  const run = async (
-    target: File,
-    targetRole: EditableRole,
-    compare: CompareWith,
-    user: UserInfo,
-  ) => {
+  const run = async (target: File, compare: CompareWith, user: UserInfo) => {
     setBusy('reading')
     setError(null)
     setSaved(null)
     try {
-      const analysis = await analyzeSpreadsheet(
-        kind,
-        quarter,
-        target,
-        user.email,
-        targetRole,
-        compare,
-      )
+      const analysis = await analyzeSpreadsheet(kind, quarter, target, user.email, compare)
       setResult(analysis)
       // Everything that differs starts accepted; the review is about taking things
       // out, not hunting for what to put in.
@@ -113,13 +100,12 @@ export default function AnalyzerPage() {
   const take = (next: File | null | undefined) => {
     if (!next || !editor) return
     setFile(next)
-    run(next, role, baseline, editor)
+    run(next, baseline, editor)
   }
 
-  const rerun = (targetRole: EditableRole, compare: CompareWith) => {
-    setRole(targetRole)
+  const rerun = (compare: CompareWith) => {
     setBaseline(compare)
-    if (file && editor) run(file, targetRole, compare, editor)
+    if (file && editor) run(file, compare, editor)
   }
 
   const visibleRows = useMemo(() => {
@@ -187,14 +173,7 @@ export default function AnalyzerPage() {
     setError(null)
     try {
       setFilePlan(
-        await previewUpdatedFile(
-          kind,
-          quarter,
-          file,
-          editor.email,
-          result.target_role,
-          acceptedChanges,
-        ),
+        await previewUpdatedFile(kind, quarter, file, editor.email, acceptedChanges),
       )
     } catch (e) {
       setError((e as Error).message)
@@ -210,24 +189,15 @@ export default function AnalyzerPage() {
     try {
       const snapshot = await applyAnalysis(kind, quarter, {
         author_email: editor.email,
-        target_role: result.target_role,
         label: `Imported from ${result.filename}`,
-        // Only reuse the compared snapshot when it is the one being written into;
-        // otherwise the backend starts from the target role's own latest save.
-        based_on_id:
-          result.compare_with === result.target_role ? (result.baseline?.id ?? null) : null,
+        // Build on the save that was compared against; otherwise the backend starts
+        // from the newest save of the table.
+        based_on_id: result.compare_with === 'SAVED' ? (result.baseline?.id ?? null) : null,
         changes: acceptedChanges,
       })
       // The same outcome goes into the reviewer's own file, so their copy and the
       // view they just wrote cannot drift apart.
-      const written = await downloadUpdatedFile(
-        kind,
-        quarter,
-        file,
-        editor.email,
-        result.target_role,
-        acceptedChanges,
-      )
+      const written = await downloadUpdatedFile(kind, quarter, file, editor.email, acceptedChanges)
       setSaved(snapshot)
       setDownloaded(written)
       setResult(null)
@@ -269,9 +239,7 @@ export default function AnalyzerPage() {
               <div className="step-title">Who is importing</div>
               {editor ? (
                 <div className="edit-bar">
-                  <span className="badge editing">
-                    {editor.role}: {editor.name || editor.email}
-                  </span>
+                  <span className="badge editing">{editor.name || editor.email}</span>
                   <button onClick={() => setPromptOpen(true)}>Change</button>
                 </div>
               ) : (
@@ -298,7 +266,7 @@ export default function AnalyzerPage() {
                     className={`tab ${b.id === baseline ? 'active' : ''}`}
                     disabled={!editor || busy !== null}
                     title={b.hint}
-                    onClick={() => rerun(role, b.id)}
+                    onClick={() => rerun(b.id)}
                   >
                     {b.label}
                   </button>
@@ -312,29 +280,6 @@ export default function AnalyzerPage() {
 
           <div className="step">
             <span className="step-no">3</span>
-            <div>
-              <div className="step-title">Save into</div>
-              <div className="tabs view-tabs">
-                {ROLES.map((r) => (
-                  <button
-                    key={r}
-                    className={`tab ${r === role ? 'active' : ''}`}
-                    disabled={!editor || busy !== null}
-                    onClick={() => rerun(r, baseline)}
-                  >
-                    {r} View
-                  </button>
-                ))}
-              </div>
-              <div className="muted">
-                Written as a new {role} snapshot under your name. Rows the file says
-                nothing about keep whatever the {role} view already had.
-              </div>
-            </div>
-          </div>
-
-          <div className="step">
-            <span className="step-no">4</span>
             <div>
               <div className="step-title">The file</div>
               <div
@@ -381,11 +326,10 @@ export default function AnalyzerPage() {
 
         {saved && (
           <div className="notice">
-            Saved as a {saved.role} snapshot at {formatSyncTime(saved.created_at)} with{' '}
+            Saved into the table at {formatSyncTime(saved.created_at)} with{' '}
             {saved.row_count} rows
             {downloaded ? `, and downloaded ${downloaded}` : ''}.{' '}
-            <Link to={`/reports/${kind}/${quarter}`}>Open the table</Link> and pick{' '}
-            {saved.role} View to see it.
+            <Link to={`/reports/${kind}/${quarter}`}>Open the table</Link> to see it.
           </div>
         )}
 
@@ -410,7 +354,7 @@ export default function AnalyzerPage() {
                 <div className="muted">
                   Only Rank, Developer, UAT ETA, PROD ETA and Comments are touched — Jira
                   columns and every other cell are left alone. Your copy is set to what
-                  the {result.target_role} View will hold once this import lands: the
+                  the table will hold once this import lands: the
                   changes you kept, plus anything that view already had which your copy
                   was missing, and a change you dropped reverts to the view's value.
                   Nothing is written until you press Apply.
@@ -477,7 +421,7 @@ export default function AnalyzerPage() {
                 <span className="muted">Compared against</span>{' '}
                 <strong>{result.baseline_label}</strong>
                 <span className="muted"> &rarr; saving into </span>
-                <strong>{result.target_role} View</strong>
+                <strong>the table</strong>
               </div>
 
               <div className="summary-notes">
@@ -614,7 +558,7 @@ export default function AnalyzerPage() {
                     className="primary"
                     disabled={busy !== null || accepted.length === 0}
                     onClick={save}
-                    title={`Save a ${result.target_role} snapshot and download your spreadsheet with the changes applied`}
+                    title="Save into the table and download your spreadsheet with the changes applied"
                   >
                     {busy === 'saving'
                       ? 'Applying...'
@@ -718,8 +662,7 @@ export default function AnalyzerPage() {
           onIdentified={(user) => {
             setPromptOpen(false)
             setEditor(user)
-            setRole(user.role)
-            if (file) run(file, user.role, baseline, user)
+            if (file) run(file, baseline, user)
           }}
         />
       )}

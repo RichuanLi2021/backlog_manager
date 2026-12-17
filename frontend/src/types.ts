@@ -52,7 +52,6 @@ export interface BacklogRow {
 
 export type Role = 'SE' | 'TPM' | 'DEV'
 export type EditableRole = Role
-export type ViewMode = 'LIVE' | EditableRole
 
 export const ROLE_LABELS: Record<Role, string> = {
   SE: 'System Engineer',
@@ -229,8 +228,8 @@ export interface IdenticalRow {
   fields: EditableField[]
 }
 
-/** What an upload is measured against: live Jira, or one role's latest save. */
-export type CompareWith = 'LIVE' | EditableRole
+/** What an upload is measured against: LIVE = bare Jira data, SAVED = the table as last saved. */
+export type CompareWith = 'LIVE' | 'SAVED'
 
 export interface AnalysisResult {
   filename: string
@@ -437,4 +436,24 @@ export interface BacklogFlags {
   stale_override: boolean | null
   jira_archived: boolean
   removed: boolean
+}
+
+export interface ColumnInfo {
+  field: keyof BacklogRow
+  title: string
+}
+
+export interface SettingsView {
+  sharepoint_web_url: string
+  sharepoint_web_url_default: string
+  sharepoint_dir: string
+  sharepoint_dir_default: string
+  sharepoint_folder_found: string | null
+  sharepoint_updated_by: string
+  sharepoint_updated_at: string | null
+  columns: ColumnInfo[]
+  default_columns: ColumnInfo[]
+  columns_saved: boolean
+  columns_updated_by: string
+  columns_updated_at: string | null
 }

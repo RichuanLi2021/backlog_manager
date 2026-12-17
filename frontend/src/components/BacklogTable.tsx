@@ -31,7 +31,7 @@ import {
   useTable,
   type SortingState,
 } from '@tanstack/react-table'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 
 import EditableCell from './EditableCell'
 import { ndpStatusClass } from '../ndp'
@@ -45,7 +45,10 @@ interface ColumnSpec {
   numeric?: boolean
 }
 
-const COLUMNS: ColumnSpec[] = [
+// The default order and every column's display settings. The order shown follows the
+// saved column order, which exports and the Updater follow too. Widths are only a view
+// setting of this browser.
+export const COLUMNS: ColumnSpec[] = [
   { id: 'rank', header: 'Rank', numeric: true, editField: 'rank' },
   { id: 'release', header: 'Release' },
   { id: 'release_title', header: 'Release Title', wide: true },
@@ -86,15 +89,43 @@ const features = tableFeatures({
 
 const helper = createColumnHelper<typeof features, BacklogRow>()
 
-const columns = helper.columns(
-  COLUMNS.map((col) =>
-    helper.accessor((row: BacklogRow) => row[col.id], {
-      id: col.id,
-      header: col.header,
-      sortFn: col.numeric ? 'basic' : 'alphanumeric',
-    }),
-  ),
-)
+export const MIN_WIDTH = 40
+export const MAX_WIDTH = 900
+
+/** A column's width before anyone resizes it, in px. */
+export function defaultWidth(col: ColumnSpec): number {
+  if (col.id === 'key') return 190
+  if (col.wide) return 280
+  if (col.numeric) return 86
+  return 124
+}
+
+const clampWidth = (px: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, px)))
+
+/** COLUMNS in the given order; anything the order leaves out keeps its default place. */
+export function orderColumns(order?: string[] | null): ColumnSpec[] {
+  if (!order?.length) return COLUMNS
+  const byId = new Map(COLUMNS.map((c) => [c.id as string, c]))
+  const out = order.map((id) => byId.get(id)).filter((c): c is ColumnSpec => Boolean(c))
+  COLUMNS.forEach((c, i) => {
+    if (out.includes(c)) return
+    const before = COLUMNS.slice(0, i).reverse().find((p) => out.includes(p))
+    out.splice(before ? out.indexOf(before) + 1 : 0, 0, c)
+  })
+  return out
+}
+
+function buildColumns(specs: ColumnSpec[]) {
+  return helper.columns(
+    specs.map((col) =>
+      helper.accessor((row: BacklogRow) => row[col.id], {
+        id: col.id,
+        header: col.header,
+        sortFn: col.numeric ? 'basic' : 'alphanumeric',
+      }),
+    ),
+  )
+}
 
 const EMPTY: BacklogRow[] = []
 
@@ -112,6 +143,16 @@ interface Props {
   onFlags?: (row: BacklogRow, patch: BacklogFlagsPatch) => void
   /** Key of the row whose flags are being saved. */
   busyKey?: string | null
+  /** Column order to show (field names): the saved one, or a change not saved yet. */
+  columnOrder?: string[] | null
+  /** Column widths in px for the columns resized in this browser; the rest use defaultWidth. */
+  columnWidths?: Record<string, number> | null
+  /** Called after a column is dragged to a new place: a change to the shared order. */
+  onColumnOrderChange?: (order: string[]) => void
+  /** Called after a column is resized: a view setting only, never saved for everyone. */
+  onColumnResize?: (widths: Record<string, number>) => void
+  /** Offered when a saved layout exists: go back to the standard columns. */
+  onResetLayout?: (() => void) | null
   statusControl: ReactNode
   exportHref: string
   exportLabel: string
@@ -128,7 +169,9 @@ function Row({
   onShowAudit,
   onFlags,
   busy,
+  specs,
 }: {
+  specs: ColumnSpec[]
   row: BacklogRow
   editing: boolean
   dragEnabled: boolean
@@ -163,7 +206,7 @@ function Row({
       >
         {dragEnabled ? '\u22ee\u22ee' : ''}
       </td>
-      {COLUMNS.map((col) => {
+      {specs.map((col) => {
         const value = row[col.id]
         if (col.editField) {
           return (
@@ -186,7 +229,7 @@ function Row({
         }
         if (col.id === 'key') {
           return (
-            <td key={col.id}>
+            <td key={col.id} className="key-cell">
               <a
                 href="#"
                 onClick={(e) => {
@@ -289,6 +332,11 @@ export default function BacklogTable({
   onShowAudit,
   onFlags,
   busyKey,
+  columnOrder,
+  columnWidths,
+  onColumnOrderChange,
+  onColumnResize,
+  onResetLayout,
   statusControl,
   exportHref,
   exportLabel,
@@ -296,6 +344,84 @@ export default function BacklogTable({
   exportAllLabel,
 }: Props) {
   const [sorting, setSorting] = useState<SortingState>([])
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [dropAt, setDropAt] = useState<number | null>(null)
+  // Widths while a resize is under way, so the column follows the mouse smoothly.
+  const [liveWidths, setLiveWidths] = useState<Record<string, number> | null>(null)
+  const resizing = useRef(false)
+  // A resize ends with a mouseup over the header, which would also count as a click
+  // and sort the column; this swallows that one click.
+  const swallowClick = useRef(false)
+
+  const orderKey = (columnOrder ?? []).join(',')
+  const specs = useMemo(() => orderColumns(orderKey ? orderKey.split(',') : null), [orderKey])
+  const columns = useMemo(() => buildColumns(specs), [specs])
+  const canArrange = Boolean(onColumnOrderChange)
+  const canResize = Boolean(onColumnResize)
+
+  const ids = specs.map((c) => c.id as string)
+  const savedWidths = columnWidths ?? {}
+  const widthOf = (spec: ColumnSpec) =>
+    liveWidths?.[spec.id] ?? savedWidths[spec.id] ?? defaultWidth(spec)
+  const tableWidth = 34 + specs.reduce((sum, spec) => sum + widthOf(spec), 0)
+
+  const move = (id: string, to: number) => {
+    const from = ids.indexOf(id)
+    if (!onColumnOrderChange || from < 0 || to < 0 || to >= ids.length || from === to) return
+    const next = [...ids]
+    next.splice(from, 1)
+    next.splice(to, 0, id)
+    onColumnOrderChange(next)
+  }
+
+  const setWidth = (id: string, px: number | null) => {
+    if (!onColumnResize) return
+    const next = { ...savedWidths }
+    if (px === null) delete next[id]
+    else next[id] = clampWidth(px)
+    onColumnResize(next)
+  }
+
+  const startResize = (e: MouseEvent, spec: ColumnSpec) => {
+    if (!onColumnResize) return
+    e.preventDefault()
+    e.stopPropagation()
+    resizing.current = true
+    const startX = e.clientX
+    const start = widthOf(spec)
+    let latest = start
+    const follow = (ev: globalThis.MouseEvent) => {
+      latest = clampWidth(start + ev.clientX - startX)
+      setLiveWidths((prev) => ({ ...(prev ?? {}), [spec.id]: latest }))
+    }
+    const stop = () => {
+      window.removeEventListener('mousemove', follow)
+      window.removeEventListener('mouseup', stop)
+      document.body.classList.remove('col-resizing')
+      resizing.current = false
+      swallowClick.current = true
+      window.setTimeout(() => (swallowClick.current = false), 0)
+      setLiveWidths(null)
+      if (latest !== start) setWidth(spec.id, latest)
+    }
+    document.body.classList.add('col-resizing')
+    window.addEventListener('mousemove', follow)
+    window.addEventListener('mouseup', stop)
+  }
+
+  /** Keyboard: Enter sorts, Alt+arrows move the column, Alt+Shift+arrows resize it. */
+  const headerKeys = (e: KeyboardEvent, spec: ColumnSpec, i: number, sort: (e: unknown) => void) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      sort(e)
+      return
+    }
+    if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+    e.preventDefault()
+    const step = e.key === 'ArrowLeft' ? -1 : 1
+    if (e.shiftKey) setWidth(spec.id, widthOf(spec) + step * 16)
+    else move(spec.id, i + step)
+  }
 
   const table = useTable({
     features,
@@ -347,6 +473,14 @@ export default function BacklogTable({
         )}
         {/* All tabs is the default, because a workbook missing half its region
             sheets is the wrong thing to share or to feed back in. */}
+        {onResetLayout && (
+          <button
+            onClick={onResetLayout}
+            title="Put every column back in its standard place and width, for everyone"
+          >
+            Reset columns
+          </button>
+        )}
         <a className="button export primary-link" href={exportAllHref} title={exportAllLabel}>
           Export to Excel (all tabs)
         </a>
@@ -366,21 +500,103 @@ export default function BacklogTable({
           autoScroll={{ threshold: { x: 0, y: 0.2 } }}
           onDragEnd={handleDragEnd}
         >
-          <table className="grid">
+          <table className="grid layout-grid" style={{ width: tableWidth }}>
+            <colgroup>
+              <col style={{ width: 34 }} />
+              {specs.map((spec) => (
+                <col key={spec.id} style={{ width: widthOf(spec) }} />
+              ))}
+            </colgroup>
             <thead>
               {table.getHeaderGroups().map((group) => (
                 <tr key={group.id}>
-                  <th style={{ width: 34 }} />
-                  {group.headers.map((header) => (
-                    <th key={header.id} onClick={header.column.getToggleSortingHandler()}>
-                      {String(header.column.columnDef.header)}
-                      <span className="sort">
-                        {{ asc: '\u25b2', desc: '\u25bc' }[
-                          header.column.getIsSorted() as 'asc' | 'desc'
-                        ] ?? ''}
-                      </span>
-                    </th>
-                  ))}
+                  <th className="drag-head" />
+                  {group.headers.map((header, i) => {
+                    const spec = specs[i]
+                    const title = String(header.column.columnDef.header)
+                    const sorted = header.column.getIsSorted() as 'asc' | 'desc' | false
+                    const sort = header.column.getToggleSortingHandler()
+                    return (
+                      <th
+                        key={header.id}
+                        className={[
+                          'col-head',
+                          dragging === header.id ? 'dragging-col' : '',
+                          dragging && dragging !== header.id && dropAt === i
+                            ? ids.indexOf(dragging) < i
+                              ? 'drop-after'
+                              : 'drop-before'
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                        tabIndex={0}
+                        aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'}
+                        draggable={canArrange}
+                        onDragStart={(e) => {
+                          if (resizing.current) {
+                            e.preventDefault()
+                            return
+                          }
+                          setDragging(header.id)
+                          e.dataTransfer.effectAllowed = 'move'
+                          e.dataTransfer.setData('text/plain', header.id)
+                        }}
+                        onDragEnd={() => {
+                          setDragging(null)
+                          setDropAt(null)
+                        }}
+                        onDragOver={(e) => {
+                          if (!dragging) return
+                          e.preventDefault()
+                          if (dropAt !== i) setDropAt(i)
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          if (dragging) move(dragging, i)
+                          setDragging(null)
+                          setDropAt(null)
+                        }}
+                        onClick={(e) => {
+                          if (swallowClick.current) return
+                          sort?.(e)
+                        }}
+                        onKeyDown={(e) => headerKeys(e, spec, i, (ev) => sort?.(ev))}
+                        title={[
+                          `${title}: click to sort`,
+                          canArrange ? 'drag to move (Alt+arrows)' : '',
+                          canResize ? 'drag the right edge to resize (Alt+Shift+arrows)' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      >
+                        <span className="col-head-inner">
+                          {canArrange && (
+                            <span className="col-grip" aria-hidden="true">
+                              &#8801;
+                            </span>
+                          )}
+                          <span className="col-title">{title}</span>
+                          <span className={`sort-icon${sorted ? ' on' : ''}`} aria-hidden="true">
+                            {sorted === 'asc' ? '\u25b2' : sorted === 'desc' ? '\u25bc' : '\u21c5'}
+                          </span>
+                        </span>
+                        {canResize && (
+                          <span
+                            className={`col-resize${liveWidths?.[spec.id] ? ' active' : ''}`}
+                            onMouseDown={(e) => startResize(e, spec)}
+                            onClick={(e) => e.stopPropagation()}
+                            onDoubleClick={(e) => {
+                              e.stopPropagation()
+                              setWidth(spec.id, null)
+                            }}
+                            title="Drag to resize (this browser only); double-click for the default width"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </th>
+                    )
+                  })}
                 </tr>
               ))}
             </thead>
@@ -400,6 +616,7 @@ export default function BacklogTable({
                     onShowAudit={onShowAudit}
                     onFlags={onFlags}
                     busy={busyKey === row.key}
+                    specs={specs}
                   />
                 ))}
               </SortableContext>

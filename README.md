@@ -125,15 +125,15 @@ Jira data through the `jira-rel-review` skill. Start with [Running it](#running-
 6. **Inline editing** — Developer, UAT ETA, PROD ETA, Comments
 7. **Groups** — System Engineer, TPM, Developer; membership decides the Save button, and
    changing membership needs the admin passphrase
-8. **Role snapshots** — SE / TPM / DEV views, each with full save history by date and time
+8. **One shared table** — every save updates the same table, with full save history by date and time
 9. **Audit log** — who changed which field, from what to what, in which snapshot
 10. **Excel export** — the visible view, styled like the skill's workbooks
 11. **Spreadsheet analyzer** — upload a circulated Excel copy, diff it against the live
-    report or any role view, save the parts you keep into the SE, TPM, or DEV view, and
+    report or the saved table, save the parts you keep into the table, and
     get your own workbook back with the same outcome written into it
 12. **Spreadsheet updater** — refresh the team's working file where it lives in the GLreport
-    SharePoint, or upload one, with the Jira columns brought forward and every edit and
-    highlight left as it was
+    SharePoint, or upload one, with the Jira columns brought forward, the dashboard's saved
+    comments and ETAs written in, and the dashboard's column order applied
 13. **NDP ageing** — the Tree view says how long each NDP has sat in its current status,
     green within a week, amber up to two, red and flagged beyond that
 
@@ -218,7 +218,7 @@ GET    /api/reports                            List reports for a quarter
 GET    /api/quarters                           Quarters present in the database
 POST   /api/quarters                           Open an empty quarter, e.g. 2026Q4
 DELETE /api/quarters/:quarter                  Take an untouched quarter back off the list
-GET    /api/reports/:kind/:quarter             Live view; add ?role= or ?snapshot_id=
+GET    /api/reports/:kind/:quarter             The table (newest save); ?role=LIVE or ?snapshot_id=
 GET    /api/reports/:kind/:quarter/tree        RELEASE -> NDP -> Backlog hierarchy
 GET    /api/reports/:kind/:quarter/export      Download the view as .xlsx (?sheet=, ?status=)
 POST   /api/reports/:kind/:quarter/refresh     Start a Jira sync (kind=ALL for all three)
@@ -262,7 +262,7 @@ GET    /api/audit?backlog_id=:id               Change history for one backlog
 | `/reports` | Report picker: AR_GL / AR / GL |
 | `/reports/:kind/:quarter` | Main view: region tabs on top, then search, views, and update |
 | `/reports/:kind/:quarter/tree` | Read-only RELEASE → NDP → Backlog tracker, filtered by NDP status |
-| `/reports/:kind/:quarter/analyze` | Upload a spreadsheet, review the diff, save it into a role view |
+| `/reports/:kind/:quarter/analyze` | Upload a spreadsheet, review the diff, save it into the table |
 | `/reports/:kind/:quarter/update-file` | Upload a stale spreadsheet, download it up to date |
 | `/admin/users` | Group membership for System Engineer / TPM / Developer |
 
@@ -270,9 +270,9 @@ GET    /api/audit?backlog_id=:id               Change history for one backlog
 
 ```
 NA_AR | NA_GL | NA_AR+GL | LAC_AR | LAC_GL | LAC_AR+GL      <- region tabs
-[ search ] [ Edit ]           Live | SE View | TPM View | DEV View   [ Update from Jira ]
-                              Snapshot: 08/06/2026 06:15 PM ...      Last updated: ...
-[ All statuses (95) v ]           [ Export to Excel (all tabs) ] [ This tab only ]
+[ search ] [ Edit ] [ Import spreadsheet ] [ Update spreadsheet ]   [ Update from Jira ]
+                     Last saved 09/02/2026 01:31 PM by ...           Last updated: ...
+[ All statuses (95) v ] [ All NDPs v ] [ Deploy date ]   [ Export to Excel (all tabs) ] [ This tab only ]
 ```
 
 The status dropdown narrows the table to one backlog status. Each entry carries its count
@@ -291,17 +291,24 @@ status is selected, because ranking is decided across the whole sheet.
 - Click a backlog key for its change history
 - Search box and status dropdown filter the current sheet; searching, sorting, or picking
   a single status suspends reordering
+- Column headers work like the TD SYNNEX grids: click to sort, drag the ≡ header to move a
+  column, drag its right edge to resize it (double-click the edge for the default width).
+  Keyboard: Alt+arrows move the focused header, Alt+Shift+arrows resize it. No sign-in is
+  needed. Moving a column opens a popup asking **Save order** or **Discard**; it stays up
+  while you keep moving. Resizing is not a change: it applies at once, is remembered in
+  your browser only, and is never saved for others or synced to exports or spreadsheets.
+  See [Changing the order](#the-standard-spreadsheet-layout)
 - **Export to Excel (all tabs)** is the default: every region sheet of the report in one
-  workbook, one tab each, in saved order, with the user columns from the selected
-  snapshot, NDP status cells colored with the skill's palette, and an `about` tab
+  workbook, one tab each, in saved order, with the user columns as last saved,
+  NDP status cells colored with the skill's palette, and an `about` tab
   recording the source. Share this, and feed this to the Analyzer and the Updater, which
   can only cover the tabs a file actually contains
 - **This tab only** narrows the same download to the region sheet on screen
 
 ### Tree page
 
-The tree is a status tracker only, so it has no role views and nothing is editable there.
-It always shows live Jira data. Above the tree sit status tabs — All statuses, Open, N/A,
+The tree is a status tracker only, so nothing is editable there. It shows live Jira data
+with the table's saved ranking. Above the tree sit status tabs — All statuses, Open, N/A,
 IT Leader Approved, IIC Approved, QC Approved, Verified, and whatever else Jira returns —
 so you can look at one status at a time or all of them together. Counts follow the region
 sheet you are on.
@@ -364,21 +371,21 @@ backlog_manager/
 
 ---
 
-## Editing workflow (roles and snapshots)
+## Editing workflow (one shared table)
 
-The live table is always the untouched Jira pull. Edits never change it; they are saved
-as **snapshots** owned by the editor's group, so SE, TPM, and DEV each keep their own
-history of the same backlog.
+There is one table per report and quarter. It shows live Jira data with the values people
+last saved laid over it: rank, Developer, UAT ETA, PROD ETA, Package, IT Comment and TPM
+Comment. (The old SE / TPM / DEV views are gone; every save, whoever makes it, updates the
+same table.) Every save is kept as a **snapshot**, so the history is still there.
 
 ```mermaid
 flowchart LR
-  Live["Live (Jira) view"] --> Edit["Click Edit"]
+  Table["The table (live Jira + last save)"] --> Edit["Click Edit"]
   Edit --> Who["Enter name or TD SYNNEX email"]
-  Who --> Role["Edit as SE / TPM / DEV: name"]
-  Role --> Change["Drag to rank, fill Developer / ETAs / Comments"]
-  Change --> Save["Save as SE / TPM / DEV"]
-  Save --> Views["SE View / TPM View / DEV View"]
-  Views --> History["Pick any earlier snapshot by date and time"]
+  Who --> Change["Drag to rank, fill Developer / ETAs / Comments"]
+  Change --> Save["Save"]
+  Save --> Table
+  Save --> File["Next Update spreadsheet writes it into the file"]
 ```
 
 1. **Groups first.** Open **Users** in the top nav and add each person's TD SYNNEX email
@@ -388,24 +395,22 @@ flowchart LR
    passphrase is held in memory only, so closing the tab locks it again.
 2. **Edit.** The Edit button sits under the search bar. It asks
    `Please enter your name or TD SYNNEX email address:`, matches the entry against the
-   groups, and confirms with `Edit as SE: <name>` before unlocking the table. An
-   unrecognized entry is refused with a message pointing at the Users page.
-3. **Change.** While editing, the drag handle reorders rows and the Developer, UAT ETA,
-   PROD ETA, and Comments cells accept input. Changed cells are highlighted and counted;
-   nothing is written to the server yet.
-4. **Save.** The button reads `Save as SE`, `Save as TPM`, or `Save as DEV` according to
-   the editor's group. Saving writes one snapshot and one audit row per changed field.
-5. **Review.** The view tabs sit to the right of the search bar: Live (Jira), SE View,
-   TPM View, DEV View. Each role view has a snapshot picker listing every save by date,
-   time, and author, so any earlier state can be traced back.
+   groups, and shows `Editing as <name>` before unlocking the table. An unrecognized
+   entry is refused with a message pointing at the Users page.
+3. **Change.** While editing, the drag handle reorders rows and the user cells accept
+   input. Changed cells are highlighted and counted; nothing is written to the server yet.
+4. **Save.** Saving writes one snapshot (recorded under the editor's group) and one audit
+   row per changed field. The next save, by anyone, builds on it. "Last saved ... by ..."
+   next to Update from Jira says whose save the table shows.
 
-Jira columns always show current data even inside a role view; only the user columns and
-the row order come from the snapshot. That means a snapshot cannot go stale on status.
+Jira columns always show current data; only the user columns and the row order come from
+the save. That means a save cannot go stale on status.
 
-Ranking is per sheet, so `NA_GL` is ordered independently from `LAC_GL`. The live view
-keeps its own text columns empty but still shows the ranking from the most recent save of
-any role, so priority order is never lost. Where nothing has been ranked yet, rows are
-numbered by their position in Jira order rather than shown as zero.
+Ranking is per sheet, so `NA_GL` is ordered independently from `LAC_GL`. Where nothing has
+been ranked yet, rows are numbered by their position in Jira order rather than shown as
+zero. Those position numbers are never written into a spreadsheet; only saved ranks are.
+
+The API still answers `?role=LIVE` (bare Jira data) and `?snapshot_id=` (one earlier save).
 
 ## Opening a new quarter
 
@@ -437,21 +442,20 @@ flowchart LR
   Read --> Diff["Compare with the chosen baseline"]
   Diff --> Review["Diff: - current, + from the file"]
   Review --> Pick["Untick what you do not want"]
-  Pick --> Save["Save into SE / TPM / DEV as a snapshot"]
+  Pick --> Save["Save into the table"]
 ```
 
 1. **Identify.** Same check as editing: only System Engineer, TPM, and Developer members
    can import, and the endpoints refuse anyone else rather than relying on the UI.
-2. **Choose what to compare against.** These are two separate decisions:
+2. **Choose what to compare against.**
 
    | Baseline | What the diff means |
    |----------|---------------------|
-   | **Latest backlog report** | The live Jira pull with no snapshot over it. Everything the file fills in reads as incoming — use this to see the whole of what a copy is carrying |
-   | **SE / TPM / DEV View** | That group's most recent save. Use this to see only what the copy adds on top of what the group already agreed |
+   | **The table as last saved** (default) | What the report page shows. Use this to see only what the copy adds on top of what is already agreed |
+   | **Latest backlog report** | The live Jira pull with nothing saved over it. Everything the file fills in reads as incoming — use this to see the whole of what a copy is carrying |
 
-   Comparing against one view and saving into another is allowed: measure a file against
-   the live report, then land it in TPM View. Whichever view you save into, the snapshot
-   is still built on that view's own latest save, so its other rows are never lost.
+   Either way the result is saved into the one table, built on its newest save, so rows
+   the file says nothing about keep what they had.
 3. **Drop the file.** `.xlsx` or `.xlsm`, up to 25 MB. An `.xls` is refused with a note to
    re-save it.
 4. **Read the diff.** A commit-style view, one card per backlog: the key, its sheet,
@@ -464,12 +468,12 @@ flowchart LR
    result rather than a failure.
 5. **Preview your own file.** **Preview updated spreadsheet** shows what the workbook you
    uploaded would become, cell by cell and grouped by tab, without writing anything. Its
-   Rank, Developer, UAT ETA, PROD ETA and Comments are set to what the target view will
-   hold once the import lands — the changes you kept, plus anything that view already had
-   which your copy was missing; a change you dropped reverts to the view's value. Jira
+   Rank, Developer, UAT ETA, PROD ETA and Comments are set to what the table will
+   hold once the import lands — the changes you kept, plus anything the table already had
+   which your copy was missing; a change you dropped reverts to the table's value. Jira
    columns and every other cell are left alone, and no rows are added or removed.
 6. **Apply and export.** One button does both halves: the accepted lines are written as a
-   new snapshot of the target view — authored by whoever uploaded, labelled with the file
+   new save of the table — authored by whoever uploaded, labelled with the file
    name, one audit row per applied cell — and the same outcome is written into your
    workbook, which downloads immediately. Your copy and the shared view cannot drift
    apart, because both come from the same merged rows.
@@ -510,7 +514,7 @@ gone stale.
 > is now wrong about Jira and right about everything else.
 
 **Updater** in the top nav (or **Update spreadsheet** next to Edit) takes that file and
-gives it back with only the Jira columns rewritten.
+gives it back with the Jira columns rewritten and the dashboard's saved values written in.
 
 ```mermaid
 flowchart LR
@@ -526,7 +530,8 @@ flowchart LR
 | **Refreshes Jira columns** | Status, NDP, NDP Status, NDP Deploy Date, Release, Summary, Assignee, Est h, Spent h and the rest. Tick only the columns you want; every one is listed with the number of cells behind it |
 | **Adds what was raised since** | Backlogs the platform has and the file does not are appended at the bottom of their sheet, styled like the rows above them, with the user columns left empty |
 | **Flags what Jira dropped** | Rows the report no longer returns, or that went archived, are kept exactly as they are and marked in an `Update Status` column — nothing is ever deleted, because people's comments live on those rows |
-| **Leaves your work alone** | Rank, Developer, UAT ETA, PROD ETA, Comments are never written. Fills, fonts, column widths, formulas, merged cells and conditional formatting survive the round trip |
+| **Writes the dashboard's values** | Rank, Developer, UAT ETA, PROD ETA, Package, IT Comment and TPM Comment as last saved on the dashboard go into the file (they are listed with the Jira columns and can be unticked). A dashboard cell left **blank never clears** text typed in the file, and only ranks someone saved are written, never position numbers |
+| **Leaves your work alone** | Fills, fonts, formulas, merged cells and conditional formatting survive the round trip, as does any text the dashboard has nothing for |
 | **Sections the preview by tab** | Changes are grouped under the worksheet they came from — `NA_GL`, `LAC_GL`, and for AR_GL all six — never interleaved into one flat list. Each section counts its cells and its status moves |
 | **Tags what kind of change it is** | Backlogs the file has never seen are tagged **New** in green, on a green panel. Movement in Status or NDP Status is tagged **Status Update** in the same amber as *IT Exec Approved*. Rows Jira stopped returning are tagged **Removed** |
 | **Records what it did** | An `update log` sheet lists every cell it changed, was → now, plus the counts and the Jira timestamp behind them |
@@ -573,6 +578,18 @@ Project Info | Priority | Backlog Key | Developer | Summary | Labels | Req Qtr |
 Status | Assignee | Package | Biz Domain | Backlog Source | Est h | Spent h |
 IT Comment | TPM Comment
 ```
+
+**Changing the order.** On a report page, drag a column header to move it; no sign-in is
+needed. A popup asks **Save order** or **Discard**. A saved order (`column_order` in the
+`app_settings` table) is for everyone: the grid, every Excel export and the next **Update
+spreadsheet** follow it, moving each column's values, fills and widths with it. Column
+widths you drag on the dashboard stay in your browser (`localStorage`) and never reach a
+file. **Reset columns** goes back to the order above and clears your browser's widths.
+
+**SharePoint location.** The Users page shows the SharePoint link (`{quarter}` is filled
+in) and the synced GL_BL folder the platform reads and writes. With admin unlocked,
+**Change** sets either one; empty fields fall back to `SHAREPOINT_WEB_URL` /
+`SHAREPOINT_DIR` in `.env`, or to searching the usual OneDrive locations.
 
 **Labels** holds only quarter tags (`2027Q1`, `2026Q4, 2027Q1`); every other Jira label (e.g.
 `BR_TAX_REFORM`) goes to **Project Info**. A backlog with no quarter label has Labels empty.

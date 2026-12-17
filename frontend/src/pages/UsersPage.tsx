@@ -1,7 +1,15 @@
 import { useEffect, useState } from 'react'
 
-import { addUser, deleteUser, getAdminState, listUsers } from '../api'
-import { ROLE_LABELS, type Role, type UserInfo } from '../types'
+import {
+  addUser,
+  deleteUser,
+  getAdminState,
+  getSettings,
+  listUsers,
+  saveSharePointSettings,
+} from '../api'
+import { formatSyncTime } from '../ndp'
+import { ROLE_LABELS, type Role, type SettingsView, type UserInfo } from '../types'
 
 const GROUPS: { role: Role; label: string; hint: string }[] = [
   { role: 'SE', label: 'System Engineer', hint: 'Saves changes as "Save as SE"' },
@@ -24,6 +32,33 @@ export default function UsersPage() {
 
   const unlocked = adminKey !== ''
 
+  // SharePoint location: the link people open in a browser, and the synced folder
+  // the platform reads and writes.
+  const [settings, setSettings] = useState<SettingsView | null>(null)
+  const [spDraft, setSpDraft] = useState<{ url: string; dir: string } | null>(null)
+  const [spBusy, setSpBusy] = useState(false)
+  const [spNote, setSpNote] = useState<string | null>(null)
+
+  const saveSharePoint = async (reset = false) => {
+    if (!spDraft) return
+    setSpBusy(true)
+    setError(null)
+    try {
+      const s = await saveSharePointSettings(
+        adminKey,
+        reset ? '' : spDraft.url.trim(),
+        reset ? '' : spDraft.dir.trim(),
+      )
+      setSettings(s)
+      setSpDraft(null)
+      setSpNote(reset ? 'Back to the defaults.' : 'Saved. The Updater uses it from now on.')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSpBusy(false)
+    }
+  }
+
   const load = () =>
     listUsers()
       .then(setUsers)
@@ -31,6 +66,9 @@ export default function UsersPage() {
 
   useEffect(() => {
     load()
+    getSettings()
+      .then(setSettings)
+      .catch((e) => setError((e as Error).message))
     getAdminState()
       .then((s) => setKeyConfigured(s.configured))
       .catch(() => setKeyConfigured(false))
@@ -179,6 +217,91 @@ export default function UsersPage() {
           )
         })}
       </div>
+
+      {settings && (
+        <div className="card sharepoint-settings">
+          <h2>SharePoint location</h2>
+          <div className="meta">
+            Where the quarter's working spreadsheets live. Use <code>{'{quarter}'}</code> in the
+            link for the quarter (e.g. 2027Q1).
+            {settings.sharepoint_updated_at &&
+              ` Last changed ${formatSyncTime(settings.sharepoint_updated_at)}.`}
+          </div>
+
+          {spDraft ? (
+            <div className="settings-form">
+              <label>
+                <span>SharePoint link (opens in a browser)</span>
+                <input
+                  value={spDraft.url}
+                  onChange={(e) => setSpDraft({ ...spDraft, url: e.target.value })}
+                  placeholder={settings.sharepoint_web_url_default}
+                />
+              </label>
+              <label>
+                <span>
+                  Synced folder on this PC (the GL_BL folder from SharePoint &gt; Add shortcut to
+                  My files). Leave empty to find it automatically.
+                </span>
+                <input
+                  value={spDraft.dir}
+                  onChange={(e) => setSpDraft({ ...spDraft, dir: e.target.value })}
+                  placeholder={settings.sharepoint_dir_default || 'Found automatically'}
+                />
+              </label>
+              <div className="edit-bar">
+                <button className="primary" onClick={() => saveSharePoint()} disabled={spBusy}>
+                  {spBusy ? 'Saving...' : 'Save'}
+                </button>
+                <button onClick={() => setSpDraft(null)} disabled={spBusy}>
+                  Cancel
+                </button>
+                <button onClick={() => saveSharePoint(true)} disabled={spBusy}>
+                  Reset to defaults
+                </button>
+              </div>
+            </div>
+          ) : (
+            <dl className="settings-list">
+              <dt>SharePoint link</dt>
+              <dd>
+                <a href={settings.sharepoint_web_url} target="_blank" rel="noreferrer">
+                  {settings.sharepoint_web_url}
+                </a>
+                {settings.sharepoint_web_url === settings.sharepoint_web_url_default && (
+                  <span className="muted"> (default)</span>
+                )}
+              </dd>
+              <dt>Synced folder</dt>
+              <dd>
+                {settings.sharepoint_folder_found ?? (
+                  <span className="error-text">Not found on this PC</span>
+                )}
+                <span className="muted">
+                  {settings.sharepoint_dir ? ' (set here)' : ' (found automatically)'}
+                </span>
+              </dd>
+            </dl>
+          )}
+
+          {!spDraft && (
+            <div className="edit-bar">
+              <button
+                onClick={() => {
+                  setSpNote(null)
+                  setSpDraft({ url: settings.sharepoint_web_url, dir: settings.sharepoint_dir })
+                }}
+                disabled={!unlocked}
+                title={unlocked ? '' : 'Unlock admin to change it'}
+              >
+                Change
+              </button>
+              {!unlocked && <span className="muted">Unlock admin to change it.</span>}
+              {spNote && <span className="muted">{spNote}</span>}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

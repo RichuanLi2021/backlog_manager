@@ -19,7 +19,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
-from ..config import SHAREPOINT_BACKUP_DIR, SHAREPOINT_DIR, SHAREPOINT_SUBDIR
+from ..config import SHAREPOINT_BACKUP_DIR, SHAREPOINT_SUBDIR
+from . import app_settings
 
 # Windows attribute OneDrive sets on a cloud-only placeholder (Files On-Demand).
 RECALL_ON_DATA_ACCESS = 0x400000
@@ -48,8 +49,10 @@ class FileInfo:
 
 def candidates() -> list[Path]:
     """Where the GL_BL folder can appear once synced, most likely first."""
-    if SHAREPOINT_DIR:
-        return [Path(SHAREPOINT_DIR)]
+    # Set on the Users page, else SHAREPOINT_DIR in .env, else search.
+    chosen = app_settings.sharepoint_dir()
+    if chosen:
+        return [Path(chosen)]
     home = Path.home()
     found: list[Path] = []
     for od in sorted(home.glob("OneDrive*")):

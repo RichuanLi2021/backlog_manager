@@ -11,7 +11,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from ..config import REPORT_SPECS, SHAREPOINT_WEB_URL
+from ..config import REPORT_SPECS
 from ..db import get_db
 from ..schemas import (
     SharePointCreateRequest,
@@ -22,13 +22,14 @@ from ..schemas import (
     SharePointUpdateRequest,
     SharePointUpdateResult,
 )
-from ..services import sharepoint, spreadsheet_updater
+from ..services import app_settings, sharepoint, spreadsheet_updater
 from ..services.sharepoint import FileInfo, SharePointError
 from ..services.spreadsheet_layout import JIRA_FIELDS, SpreadsheetError
 from ..services import excel_export
 from ..services.spreadsheet_layout import read_layouts
-from .analyzer import _bytes_of, _current, _editor, outside_rows
+from .analyzer import KEEP_FILLED, _bytes_of, _editor, chosen_fields, outside_rows, table_state
 from .reports import _report_info, _rows
+from .snapshots import newest_snapshot
 
 router = APIRouter(prefix="/api/sharepoint", tags=["sharepoint"])
 
@@ -51,6 +52,16 @@ def _file(meta: FileInfo, kind: str) -> SharePointFile:
     )
 
 
+def web_link(quarter: str) -> str:
+    """The saved SharePoint link with {quarter} filled in. A link with no placeholder
+    (or a stray brace) is used as it is rather than failing the folder listing."""
+    url = app_settings.sharepoint_web_url()
+    try:
+        return url.format(quarter=quarter)
+    except (KeyError, IndexError, ValueError):
+        return url
+
+
 def _fail(exc: Exception):
     if isinstance(exc, SharePointError):
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
@@ -68,7 +79,7 @@ def list_folder(kind: str, quarter: str, db: Session = Depends(get_db)):
         found=bool(where and where.is_dir()),
         folder=str(where) if where else None,
         searched=[str(p) for p in sharepoint.candidates()],
-        web_url=SHAREPOINT_WEB_URL.format(quarter=quarter),
+        web_url=web_link(quarter),
         files=[_file(f, kind) for f in sharepoint.list_workbooks(quarter)],
         last_jira_sync_at=_report_info(db, kind, quarter).last_jira_sync_at,
     )
@@ -84,11 +95,14 @@ def scan_file(
         path = sharepoint.locate(quarter, body.name)
         meta = sharepoint.info(path)
         data = sharepoint.read(path)
-        current = _current(db, kind, quarter)
+        # The dashboard as people left it: Jira plus the newest save, so the scan
+        # shows their comments, ETAs and so on going into the file too.
+        current, fields = table_state(db, kind, quarter)
         last_sync = _report_info(db, kind, quarter).last_jira_sync_at
         outside, warning = outside_rows(data, path.name, current, kind, quarter, JIRA_FIELDS)
         plan = spreadsheet_updater.plan_update(
-            data, path.name, current, kind, quarter, last_sync, JIRA_FIELDS, outside
+            data, path.name, current, kind, quarter, last_sync, fields, outside,
+            keep_filled=KEEP_FILLED,
         )
         if warning:
             plan.warnings.append(warning)
@@ -105,16 +119,13 @@ def update_file(
     _scope(kind)
     # A shared team file: only the three editing groups may change it.
     _editor(db, body.author_email)
-    fields = tuple(body.fields) or JIRA_FIELDS
-    unknown = [f for f in fields if f not in JIRA_FIELDS]
-    if unknown:
-        raise HTTPException(status_code=400, detail=f"not Jira-owned columns: {unknown}")
 
     try:
         path = sharepoint.locate(quarter, body.name)
         data = sharepoint.read(path)
-        current = _current(db, kind, quarter)
-        outside, _warning = outside_rows(data, path.name, current, kind, quarter, fields)
+        current, available = table_state(db, kind, quarter)
+        fields = chosen_fields(body.fields, available)
+        outside, _warning = outside_rows(data, path.name, current, kind, quarter, JIRA_FIELDS)
         updated, plan = spreadsheet_updater.build_updated_workbook(
             data,
             path.name,
@@ -126,6 +137,7 @@ def update_file(
             add_new=body.add_new,
             flag_gone=body.flag_gone,
             outside=outside,
+            keep_filled=KEEP_FILLED,
         )
         new_name = sharepoint.dated_name(path.name, date.today())
         sharepoint.check_rename(path, new_name)
@@ -183,7 +195,8 @@ def create_report(
     """
     _scope(kind)
     _editor(db, body.author_email)
-    rows = _rows(db, kind, quarter, include_archived=False)
+    # The table as people left it on the dashboard: Jira plus the newest save.
+    rows = _rows(db, kind, quarter, include_archived=False, snapshot=newest_snapshot(db, kind, quarter))
     if not rows:
         raise HTTPException(
             status_code=409,
@@ -194,7 +207,7 @@ def create_report(
         rows,
         [
             ("Report", f"{kind} - {quarter}"),
-            ("View", "Live Jira data"),
+            ("View", "Dashboard table (live Jira + last save)"),
             ("Jira last updated", str(report.last_jira_sync_at or "never")),
             ("Rows", str(len(rows))),
         ],

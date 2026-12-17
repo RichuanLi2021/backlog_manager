@@ -284,26 +284,41 @@ def _rows(
     return rows
 
 
+def pick_snapshot(
+    db: Session, kind: str, quarter: str, snapshot_id: int | None = None, role: str | None = None
+) -> ReportSnapshot | None:
+    """Which saved table a request means.
+
+    There is one table now, not one per role: by default it is the newest save from
+    anyone. role=LIVE asks for bare Jira data; any other role still selects that
+    role's latest save, for old links and the history of earlier saves.
+    """
+    if snapshot_id is not None:
+        snapshot = db.get(ReportSnapshot, snapshot_id)
+        if snapshot is None:
+            raise HTTPException(status_code=404, detail="snapshot not found")
+        return snapshot
+    if role and role.upper() == "LIVE":
+        return None
+    if role:
+        return latest_snapshot(db, kind, quarter, role.upper())
+    return newest_snapshot(db, kind, quarter)
+
+
 @router.get("/reports/{kind}/{quarter}", response_model=ReportDetail)
 def get_report(
     kind: str,
     quarter: str,
     include_archived: bool = Query(default=True),
     snapshot_id: int | None = Query(default=None),
-    role: str | None = Query(default=None, description="Load this role's latest snapshot"),
+    role: str | None = Query(default=None, description="LIVE for bare Jira data"),
     db: Session = Depends(get_db),
 ):
-    """Without snapshot_id or role this returns the untouched Jira view."""
+    """The table as last saved (by anyone), over live Jira data."""
     if kind not in REPORT_SPECS:
         raise HTTPException(status_code=404, detail=f"unknown report kind: {kind}")
 
-    snapshot = None
-    if snapshot_id is not None:
-        snapshot = db.get(ReportSnapshot, snapshot_id)
-        if snapshot is None:
-            raise HTTPException(status_code=404, detail="snapshot not found")
-    elif role:
-        snapshot = latest_snapshot(db, kind, quarter, role.upper())
+    snapshot = pick_snapshot(db, kind, quarter, snapshot_id, role)
 
     rows = _rows(db, kind, quarter, include_archived, snapshot, include_removed=True)
     sheets = sorted({r.sheet for r in rows}, key=sheet_sort_key)
@@ -333,13 +348,7 @@ def export_report(
     if kind not in REPORT_SPECS:
         raise HTTPException(status_code=404, detail=f"unknown report kind: {kind}")
 
-    snapshot = None
-    if snapshot_id is not None:
-        snapshot = db.get(ReportSnapshot, snapshot_id)
-        if snapshot is None:
-            raise HTTPException(status_code=404, detail="snapshot not found")
-    elif role and role.upper() != "LIVE":
-        snapshot = latest_snapshot(db, kind, quarter, role.upper())
+    snapshot = pick_snapshot(db, kind, quarter, snapshot_id, role)
 
     rows = _rows(db, kind, quarter, include_archived, snapshot)
     if sheet:
@@ -357,7 +366,7 @@ def export_report(
 
     report = _report_info(db, kind, quarter)
     view = (
-        f"{snapshot.role} snapshot saved {snapshot.created_at:%Y-%m-%d %H:%M:%S} by "
+        f"Table saved {snapshot.created_at:%Y-%m-%d %H:%M:%S} by "
         f"{snapshot.author_name or snapshot.author_email}"
         if snapshot
         else "Live Jira data"
@@ -375,7 +384,7 @@ def export_report(
     )
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
-    tag = snapshot.role if snapshot else "Live"
+    tag = "Saved" if snapshot else "Live"
     scope = f"_{sheet.replace('+', '')}" if sheet else ""
     if status:
         scope += f"_{status.replace('/', '-')}"
@@ -398,11 +407,7 @@ def get_tree(
     if kind not in REPORT_SPECS:
         raise HTTPException(status_code=404, detail=f"unknown report kind: {kind}")
 
-    snapshot = (
-        db.get(ReportSnapshot, snapshot_id)
-        if snapshot_id is not None
-        else (latest_snapshot(db, kind, quarter, role.upper()) if role else None)
-    )
+    snapshot = pick_snapshot(db, kind, quarter, snapshot_id, role)
     rows = _rows(db, kind, quarter, include_archived=False, snapshot=snapshot)
     states = {
         s.ndp: s

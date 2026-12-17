@@ -13,6 +13,10 @@ from openpyxl.styles import PatternFill
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from app.schemas import BacklogRow  # noqa: E402
+from app.services import excel_export  # noqa: E402
+
+# Checked against the standard order, whatever order people saved in the UI.
+excel_export.standard_columns = lambda: excel_export.COLUMNS
 from app.services.spreadsheet_updater import (  # noqa: E402
     LOG_SHEET,
     MARKER_HEADER,
@@ -253,6 +257,50 @@ def test_only_chosen_columns_are_touched():
     print(f"scoped refresh: only Status moved, {len(keys)} rows still in the sheet")
 
 
+def test_dashboard_values_fill_the_file_but_never_blank_it():
+    """Comments typed on the dashboard go into the file; blanks there wipe nothing."""
+    from app.services.spreadsheet_layout import USER_FIELDS
+
+    current = current_backlog()
+    # CISGL-2466: the dashboard has a developer and a TPM comment, no IT comment.
+    current[1] = row("CISGL-2466", status="50-BacklogAccepted", developer="Raj",
+                     tpm_comment="ship with 2451", rank=2)
+    # CISGL-2556 (new): commented on the dashboard before it reached the file.
+    current[2] = row("CISGL-2556", summary="Late-breaking requirement",
+                     status="10-Placeholder", comments="new from the dashboard")
+    fields = tuple(f for f, _ in excel_export.COLUMNS if f != "key")
+    plan = plan_update(week_old_export(), "GL_2026Q3.xlsx", current, "GL", "2026Q3", None,
+                       fields, keep_filled=frozenset(USER_FIELDS))
+    touched = {(c.key, c.field) for c in plan.changes}
+    check(("CISGL-2466", "developer") in touched, f"dashboard developer not planned: {touched}")
+    check(("CISGL-2466", "comments") not in touched,
+          "a blank dashboard comment was planned over the file's comment")
+    check(("CISGL-2451", "developer") not in touched,
+          "a blank dashboard developer was planned over the file's Ann Lee")
+
+    updated, _ = build_updated_workbook(
+        week_old_export(), "GL_2026Q3.xlsx", current, "GL", "2026Q3", None, fields,
+        keep_filled=frozenset(USER_FIELDS),
+    )
+    ws = load_workbook(BytesIO(updated))["NA_GL"]
+    COL = by_header(ws)  # noqa: N806
+    by_key = {ws.cell(row=r, column=COL["Backlog Key"]).value: r for r in range(2, ws.max_row + 1)}
+    second, first = by_key["CISGL-2466"], by_key["CISGL-2451"]
+    check(ws.cell(row=second, column=COL["Developer"]).value == "Raj", "dashboard developer not written")
+    check(ws.cell(row=second, column=COL["TPM Comment"]).value == "ship with 2451",
+          "dashboard TPM comment not written")
+    check(ws.cell(row=second, column=COL["IT Comment"]).value == "waiting on vendor",
+          "the file's comment was blanked by an empty dashboard cell")
+    check(ws.cell(row=first, column=COL["Developer"]).value == "Ann Lee",
+          "the file's developer was blanked by an empty dashboard cell")
+    check(ws.cell(row=first, column=COL["UAT ETA"]).value == "2026-09-15",
+          "the file's UAT ETA was blanked by an empty dashboard cell")
+    added = by_key.get("CISGL-2556")
+    check(added is not None and ws.cell(row=added, column=COL["IT Comment"]).value
+          == "new from the dashboard", "a new row did not carry its dashboard comment")
+    print("dashboard values: developer and TPM comment written, file-only text kept")
+
+
 def test_new_rows_get_every_jira_column():
     """Ticking one column refreshes only that column on existing rows, but a row the
     file has never had is written in full: a key alone tells nobody anything."""
@@ -424,6 +472,7 @@ def main():
         test_a_repeated_priority_tab_is_not_counted_twice,
         test_refresh_keeps_every_edit_and_the_highlight,
         test_only_chosen_columns_are_touched,
+        test_dashboard_values_fill_the_file_but_never_blank_it,
         test_new_rows_get_every_jira_column,
         test_labels_keep_only_quarters,
         test_ndp_status_cells_are_painted_by_status,

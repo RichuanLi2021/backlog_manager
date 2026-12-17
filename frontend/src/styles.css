@@ -225,13 +225,6 @@ textarea:focus {
   min-width: 300px;
 }
 
-.view-block {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  align-items: flex-end;
-}
-
 .view-tabs .tab {
   border: 1px solid transparent;
   border-radius: 6px;
@@ -241,21 +234,6 @@ textarea:focus {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
-}
-
-.snapshot-picker {
-  font-size: 12px;
-}
-
-.snapshot-picker label {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-}
-
-.snapshot-picker select {
-  max-width: 320px;
 }
 
 .update-block {
@@ -1764,4 +1742,261 @@ td.delta.down {
   border-radius: 6px;
   font: inherit;
   background: var(--surface);
+}
+
+/* ---- Dashboard grid, in the TD SYNNEX enterprise style ------------------------
+   Compact single-line rows, a grey bold header with a sort icon and a drag grip,
+   thin rules, and columns people can drag to move and resize from the right edge. */
+table.grid.layout-grid {
+  table-layout: fixed;
+  min-width: 0;
+  font-size: 12px;
+}
+
+table.grid.layout-grid th,
+table.grid.layout-grid td {
+  padding: 4px 8px;
+  border-right-color: #e4e7ec;
+  border-bottom-color: #e4e7ec;
+  vertical-align: middle;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+table.grid.layout-grid td.wide {
+  white-space: nowrap;
+  min-width: 0;
+  max-width: none;
+}
+
+table.grid.layout-grid tbody tr:nth-child(even) td {
+  background: #fafbfc;
+}
+
+table.grid.layout-grid tbody tr:hover td {
+  background: #f0f5ff;
+}
+
+/* The key cell carries badges and, while editing, Remove / + stale: let it wrap. */
+table.grid.layout-grid td.key-cell {
+  white-space: normal;
+}
+
+table.grid.layout-grid th {
+  background: #f2f3f5;
+  color: #1f2937;
+  font-weight: 700;
+  border-bottom: 1px solid #cfd4dc;
+  height: 34px;
+  position: sticky;
+}
+
+table.grid.layout-grid th.drag-head {
+  cursor: default;
+}
+
+th.col-head {
+  cursor: pointer;
+  padding-right: 10px;
+}
+
+th.col-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.col-head-inner {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.col-grip {
+  color: #9aa3b2;
+  cursor: grab;
+  font-weight: 400;
+  flex: none;
+}
+
+th.col-head:active .col-grip {
+  cursor: grabbing;
+}
+
+.col-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sort-icon {
+  flex: none;
+  color: #b0b7c3;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.sort-icon.on {
+  color: var(--accent);
+}
+
+th.col-head.dragging-col {
+  opacity: 0.45;
+}
+
+th.col-head.drop-before {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+th.col-head.drop-after {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
+/* The grab area for resizing: a strip over the header's right edge. */
+.col-resize {
+  position: absolute;
+  top: 0;
+  right: -1px;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 1;
+}
+
+.col-resize:hover,
+.col-resize.active {
+  background: var(--accent);
+  opacity: 0.55;
+}
+
+body.col-resizing,
+body.col-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+table.grid.layout-grid td.editable input {
+  font-size: 12px;
+}
+
+/* Save / Discard for a changed column layout: stays up while people keep adjusting. */
+.layout-popup {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 50;
+  width: 360px;
+  max-width: calc(100vw - 48px);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 30px rgba(16, 24, 40, 0.18);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.layout-popup strong {
+  font-size: 14px;
+  color: var(--accent);
+}
+
+.layout-popup p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.layout-popup-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.saved-by {
+  align-self: center;
+  font-size: 12px;
+}
+
+.chip.chip-dashboard {
+  border-color: #b9c9f5;
+  background: var(--accent-soft);
+}
+
+/* TD SYNNEX look for the page chrome: blue underline tabs and a blue page title. */
+.sheet-tabs .tab {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 7px 14px;
+  margin-bottom: -1px;
+}
+
+.sheet-tabs .tab.active {
+  background: transparent;
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+
+.sheet-tabs .tab:hover:not(.active) {
+  background: transparent;
+  color: var(--text);
+}
+
+.page > .toolbar > strong:first-child {
+  color: var(--accent);
+  font-size: 16px;
+}
+
+/* Users page: SharePoint location */
+.sharepoint-settings {
+  padding: 14px;
+  margin-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sharepoint-settings h2 {
+  margin: 0;
+}
+
+.settings-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.settings-list dt {
+  font-weight: 600;
+}
+
+.settings-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-form input {
+  width: 100%;
+}
+
+.error-text {
+  color: var(--danger);
 }

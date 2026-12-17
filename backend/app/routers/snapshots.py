@@ -105,10 +105,11 @@ def save_snapshot(
             ),
         )
 
+    # One shared table: a save builds on the newest save from anyone.
     base = (
         db.get(ReportSnapshot, body.based_on_id)
         if body.based_on_id
-        else latest_snapshot(db, kind, quarter, user.role)
+        else newest_snapshot(db, kind, quarter)
     )
     previous = snapshot_values(db, base.id) if base else {}
 

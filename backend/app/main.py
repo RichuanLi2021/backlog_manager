@@ -6,7 +6,16 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import CORS_ORIGINS, DEFAULT_QUARTER, FRONTEND_DIST
 from .db import init_db
-from .routers import analyzer, audit, capacity, reports, sharepoint, snapshots, users
+from .routers import (
+    analyzer,
+    audit,
+    capacity,
+    reports,
+    settings,
+    sharepoint,
+    snapshots,
+    users,
+)
 
 
 @asynccontextmanager
@@ -32,6 +41,7 @@ app.include_router(audit.router)
 app.include_router(analyzer.router)
 app.include_router(sharepoint.router)
 app.include_router(capacity.router)
+app.include_router(settings.router)
 
 
 @app.get("/api/health")

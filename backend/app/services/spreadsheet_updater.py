@@ -7,6 +7,10 @@ rewrites only the Jira-owned cells of the file people are already working in, ad
 the backlogs raised since, flags the ones Jira no longer returns, and leaves every
 other cell — values, fills, fonts, widths, formulas — exactly as it was.
 
+Values typed on the dashboard (comments, ETAs, developer, package, rank) can be
+written too, by passing those fields. With keep_filled, a field the dashboard has
+left blank never blanks a cell someone filled in Excel: the file keeps its text.
+
 Two passes over the same bytes: one with `data_only=True` to read what the cells
 currently say, one with `data_only=False` to write without flattening formulas.
 """
@@ -152,11 +156,19 @@ def _source(target: Target, key: str, row_number: int, outside: dict[str, Backlo
     return None, "not in this report any more"
 
 
+def _skip(name: str, in_file: str, live_text: str, keep_filled) -> bool:
+    """True when the cell is left as it is: already equal, or a blank that must not win."""
+    if same_value(name, in_file, live_text):
+        return True
+    return name in keep_filled and not live_text.strip()
+
+
 def _plan_sheet(
     target: Target,
     fields: tuple[str, ...],
     plan: FileUpdatePlan,
     outside: dict[str, BacklogRow],
+    keep_filled=frozenset(),
 ) -> tuple[int, list[str]]:
     """Collect the changes, additions and removals one worksheet would receive."""
     unchanged = 0
@@ -175,7 +187,7 @@ def _plan_sheet(
         for name, column in readable.items():
             in_file = text_of(sheet_layout.value(row_number, column))
             live_text = _platform_text(live, name)
-            if same_value(name, in_file, live_text):
+            if _skip(name, in_file, live_text, keep_filled):
                 unchanged += 1
                 continue
             plan.changes.append(
@@ -216,6 +228,7 @@ def _plan_from(
     last_sync: datetime | None,
     fields: tuple[str, ...],
     outside: dict[str, BacklogRow] | None = None,
+    keep_filled=frozenset(),
 ) -> tuple[FileUpdatePlan, list[Target]]:
     plan = FileUpdatePlan(
         filename=filename,
@@ -257,7 +270,7 @@ def _plan_from(
             )
             continue
 
-        unchanged, _ = _plan_sheet(target, fields, plan, outside or {})
+        unchanged, _ = _plan_sheet(target, fields, plan, outside or {}, keep_filled)
         plan.unchanged_cells += unchanged
         plan.sheets.append(
             FileSheetPlan(
@@ -276,7 +289,11 @@ def _plan_from(
             )
         )
 
-    missing = [f for f in fields if not any(f in s.columns for s in layout.sheets)]
+    # A user column the file lacks is added by standardising, so only Jira ones count.
+    missing = [
+        f for f in fields
+        if f in JIRA_FIELDS and not any(f in s.columns for s in layout.sheets)
+    ]
     if missing:
         plan.warnings.append(
             "The file has no column for "
@@ -304,11 +321,14 @@ def plan_update(
     last_sync: datetime | None,
     fields: tuple[str, ...] = JIRA_FIELDS,
     outside: dict[str, BacklogRow] | None = None,
+    keep_filled=frozenset(),
 ) -> FileUpdatePlan:
     """Report what refreshing this file from the platform would change, without writing."""
     data, reshaped = sheet_standard.standardize(data, filename)
     layout = read_layouts(data, filename, fields, ALL_ALIASES)
-    plan, _ = _plan_from(layout, filename, current, kind, quarter, last_sync, fields, outside)
+    plan, _ = _plan_from(
+        layout, filename, current, kind, quarter, last_sync, fields, outside, keep_filled
+    )
     plan.layout_changes = reshaped
     return plan
 
@@ -392,12 +412,13 @@ def build_updated_workbook(
     add_new: bool = True,
     flag_gone: bool = True,
     outside: dict[str, BacklogRow] | None = None,
+    keep_filled=frozenset(),
 ) -> tuple[bytes, FileUpdatePlan]:
     """Write the refreshed workbook, returning the bytes and what was done to it."""
     data, reshaped = sheet_standard.standardize(data, filename)
     layout = read_layouts(data, filename, fields, ALL_ALIASES)
     plan, targets = _plan_from(
-        layout, filename, current, kind, quarter, last_sync, fields, outside
+        layout, filename, current, kind, quarter, last_sync, fields, outside, keep_filled
     )
     plan.layout_changes = reshaped
     try:
@@ -424,7 +445,7 @@ def build_updated_workbook(
             for name, column in writable.items():
                 in_file = text_of(sheet_layout.value(row_number, column))
                 live_text = _platform_text(live, name)
-                if same_value(name, in_file, live_text):
+                if _skip(name, in_file, live_text, keep_filled):
                     continue
                 _write_cell(ws, row_number, column, name, live_text)
                 log.append((sheet_layout.name, key, FIELD_LABELS.get(name, name), in_file, live_text))
@@ -469,10 +490,10 @@ def _clone_row(ws, style_row: int, at: int, sheet_layout, live, writable, marker
     for name, column in sheet_layout.columns.items():
         if name in JIRA_FIELDS or name in writable:
             _write_cell(ws, at, column, name, _platform_text(live, name))
-    # User columns are left empty on purpose: nobody has ranked or commented on a
-    # backlog that did not exist when the file was shared.
+    # User columns carry what the dashboard has for the backlog when they are being
+    # written; otherwise they are left empty, as nobody has commented on it in the file.
     for name, column in sheet_layout.columns.items():
-        if name in USER_FIELDS:
+        if name in USER_FIELDS and name not in writable:
             ws.cell(row=at, column=column).value = None
     ws.cell(row=at, column=marker).value = "new since this file was exported"
 

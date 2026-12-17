@@ -308,7 +308,7 @@ def run(api: Api, folder: Path) -> int:
         check(any(t.endswith("_Priority_List") for t in tabs), f"created tabs: {tabs}")
         rescan = api.call("POST", f"/sharepoint/{KIND}/{new_q}/scan", {"name": made["name"]})
         check("__error__" not in rescan and rescan["plan"]["changes"] == [],
-              f"a just-created report should scan as current: {str(rescan)[:200]}")
+              f"a just-created report should scan as current: {rescan.get('plan', {}).get('changes', rescan)}"[:1500])
         again = api.call("POST", f"/sharepoint/{KIND}/{new_q}/create", {"author_email": USER["email"]})
         check(again.get("__error__") == 409, f"a second create the same day must not overwrite: {again}")
         print(f"create: {made['name']} in {new_q}/Updated, tabs {tabs[:2]}..., second create refused")

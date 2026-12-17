@@ -17,6 +17,7 @@ import type {
   SharePointFolder,
   SharePointScan,
   SharePointUpdateResult,
+  SettingsView,
   ReportDetail,
   ReportInfo,
   Role,
@@ -25,7 +26,6 @@ import type {
   SyncStatus,
   TreeSheet,
   UserInfo,
-  ViewMode,
 } from './types'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -50,9 +50,9 @@ async function upload<T>(path: string, form: FormData): Promise<T> {
   return res.json() as Promise<T>
 }
 
-function viewQuery(view: ViewMode, snapshotId: number | null): string {
-  if (snapshotId != null) return `?snapshot_id=${snapshotId}`
-  return view === 'LIVE' ? '' : `?role=${view}`
+/** One shared table: by default the newest save from anyone, over live Jira data. */
+function viewQuery(snapshotId: number | null): string {
+  return snapshotId != null ? `?snapshot_id=${snapshotId}` : ''
 }
 
 export const listReports = (quarter: string) =>
@@ -75,19 +75,11 @@ export function nextQuarter(quarter: string): string {
   return number === 4 ? `${year + 1}Q1` : `${year}Q${number + 1}`
 }
 
-export const getReport = (
-  kind: string,
-  quarter: string,
-  view: ViewMode = 'LIVE',
-  snapshotId: number | null = null,
-) => request<ReportDetail>(`/reports/${kind}/${quarter}${viewQuery(view, snapshotId)}`)
+export const getReport = (kind: string, quarter: string, snapshotId: number | null = null) =>
+  request<ReportDetail>(`/reports/${kind}/${quarter}${viewQuery(snapshotId)}`)
 
-export const getTree = (
-  kind: string,
-  quarter: string,
-  view: ViewMode = 'LIVE',
-  snapshotId: number | null = null,
-) => request<TreeSheet[]>(`/reports/${kind}/${quarter}/tree${viewQuery(view, snapshotId)}`)
+export const getTree = (kind: string, quarter: string, snapshotId: number | null = null) =>
+  request<TreeSheet[]>(`/reports/${kind}/${quarter}/tree${viewQuery(snapshotId)}`)
 
 export const getNdpAgeRules = () => request<NdpAgeRules>('/ndp-age-rules')
 
@@ -101,7 +93,6 @@ export const refreshReport = (kind: string, quarter: string) =>
 export function exportUrl(
   kind: string,
   quarter: string,
-  view: ViewMode,
   snapshotId: number | null,
   sheet?: string,
   status?: string,
@@ -109,7 +100,6 @@ export function exportUrl(
 ): string {
   const params = new URLSearchParams()
   if (snapshotId != null) params.set('snapshot_id', String(snapshotId))
-  else if (view !== 'LIVE') params.set('role', view)
   if (sheet) params.set('sheet', sheet)
   if (status) params.set('status', status)
   if (filters?.ndp) params.set('ndp', filters.ndp)
@@ -149,13 +139,11 @@ export function analyzeSpreadsheet(
   quarter: string,
   file: File,
   authorEmail: string,
-  targetRole: EditableRole,
   compareWith: CompareWith,
 ) {
   const form = new FormData()
   form.append('file', file)
   form.append('author_email', authorEmail)
-  form.append('target_role', targetRole)
   form.append('compare_with', compareWith)
   return upload<AnalysisResult>(`/reports/${kind}/${quarter}/analyze`, form)
 }
@@ -165,7 +153,6 @@ export const applyAnalysis = (
   quarter: string,
   body: {
     author_email: string
-    target_role: EditableRole
     label?: string
     based_on_id?: number | null
     changes: ApplyChange[]
@@ -227,16 +214,10 @@ export function downloadRefreshedFile(
   return saveResponse(`/reports/${kind}/${quarter}/refresh-file/download`, form)
 }
 
-function writebackForm(
-  file: File,
-  authorEmail: string,
-  targetRole: EditableRole,
-  changes: ApplyChange[],
-): FormData {
+function writebackForm(file: File, authorEmail: string, changes: ApplyChange[]): FormData {
   const form = new FormData()
   form.append('file', file)
   form.append('author_email', authorEmail)
-  form.append('target_role', targetRole)
   form.append('changes', JSON.stringify(changes))
   return form
 }
@@ -247,12 +228,11 @@ export const previewUpdatedFile = (
   quarter: string,
   file: File,
   authorEmail: string,
-  targetRole: EditableRole,
   changes: ApplyChange[],
 ) =>
   upload<FileUpdatePlan>(
     `/reports/${kind}/${quarter}/analyze/file-preview`,
-    writebackForm(file, authorEmail, targetRole, changes),
+    writebackForm(file, authorEmail, changes),
   )
 
 export const downloadUpdatedFile = (
@@ -260,12 +240,11 @@ export const downloadUpdatedFile = (
   quarter: string,
   file: File,
   authorEmail: string,
-  targetRole: EditableRole,
   changes: ApplyChange[],
 ) =>
   saveResponse(
     `/reports/${kind}/${quarter}/analyze/file-download`,
-    writebackForm(file, authorEmail, targetRole, changes),
+    writebackForm(file, authorEmail, changes),
   )
 
 export const getSharePointFolder = (kind: string, quarter: string) =>
@@ -366,7 +345,7 @@ export const saveCapacity = (
     body: JSON.stringify({ author_email: authorEmail, settings }),
   })
 
-/** Forget this quarter's own plan: it follows the previous quarter or the default again. */
+/** Remove / restore a backlog, or set / clear its stale tag; applies at once. */
 export const setBacklogFlags = (
   kind: string,
   quarter: string,
@@ -379,8 +358,29 @@ export const setBacklogFlags = (
     { method: 'PUT', body: JSON.stringify({ author_email: authorEmail, ...patch }) },
   )
 
-export const resetCapacity =(kind: string, quarter: string, authorEmail: string) =>
+/** Forget this quarter's own plan: it follows the previous quarter or the default again. */
+export const resetCapacity = (kind: string, quarter: string, authorEmail: string) =>
   request<CapacityView>(
     `/reports/${kind}/${quarter}/capacity?author_email=${encodeURIComponent(authorEmail)}`,
     { method: 'DELETE' },
   )
+
+export const getSettings = () => request<SettingsView>('/settings')
+
+/** Admin only. Empty strings go back to the defaults. */
+export const saveSharePointSettings = (key: string, webUrl: string, localDir: string) =>
+  request<SettingsView>('/settings/sharepoint', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Key': key },
+    body: JSON.stringify({ web_url: webUrl, local_dir: localDir }),
+  })
+
+/** The dashboard's column order, for everyone. Anyone may save; no sign-in. */
+export const saveColumnOrder = (fields: string[]) =>
+  request<SettingsView>('/settings/columns', {
+    method: 'PUT',
+    body: JSON.stringify({ fields }),
+  })
+
+export const resetColumnOrder = () =>
+  request<SettingsView>('/settings/columns', { method: 'DELETE' })

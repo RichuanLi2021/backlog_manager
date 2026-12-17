@@ -108,12 +108,12 @@ def every_sheet_is_covered(failures):
     including AR_GL with its six sheets and the `+` in their names.
     """
     for kind in REPORT_KINDS:
-        detail = call("GET", f"/reports/{kind}/{QUARTER}")
+        detail = call("GET", f"/reports/{kind}/{QUARTER}?role=LIVE")
         expected = detail.get("sheets") or []
         if not expected:
             print(f"{kind}: no rows yet, skipped")
             continue
-        blob = call("GET", f"/reports/{kind}/{QUARTER}/export", raw=True)
+        blob = call("GET", f"/reports/{kind}/{QUARTER}/export?role=LIVE", raw=True)
         if isinstance(blob, dict):
             failures.append(f"{kind}: whole-report export failed: {blob}")
             continue
@@ -155,7 +155,7 @@ def write_back_settles_the_file(failures, keys):
     The point of writing back is that the reviewer's copy and the view they saved end
     up saying the same thing, so the discarded half matters as much as the kept half.
     """
-    blob = call("GET", f"/reports/{KIND}/{QUARTER}/export?sheet={SHEET}", raw=True)
+    blob = call("GET", f"/reports/{KIND}/{QUARTER}/export?sheet={SHEET}&role=LIVE", raw=True)
     source = load_workbook(BytesIO(blob))[TAB]
     headers = [c.value for c in source[1]]
     key_col, comment_col = headers.index("Backlog Key"), headers.index("IT Comment")
@@ -230,7 +230,7 @@ def main():
     call("POST", "/users", USER, admin=True)
     every_sheet_is_covered(failures)
 
-    blob = call("GET", f"/reports/{KIND}/{QUARTER}/export?sheet={SHEET}", raw=True)
+    blob = call("GET", f"/reports/{KIND}/{QUARTER}/export?sheet={SHEET}&role=LIVE", raw=True)
     if isinstance(blob, dict):
         print(f"nothing to export ({blob}); run a sync first")
         return 1
@@ -289,23 +289,30 @@ def main():
         failures.append(f"ranking not imported: {keys[-1]} is rank {saved[keys[-1]]['rank']}")
     if saved[keys[0]]["comments"] != "TPM note 0":
         failures.append(f"comment not imported: {saved[keys[0]]['comments']!r}")
-    if saved[keys[0]]["developer"]:
+    # The save builds on the table as it was, so a dropped developer keeps that value.
+    base_id = (result.get("baseline") or {}).get("id")
+    before = (
+        {r["key"]: r for r in call("GET", f"/reports/{KIND}/{QUARTER}?snapshot_id={base_id}")["items"]
+         if r["sheet"] == SHEET}
+        if base_id else {}
+    )
+    if saved[keys[0]]["developer"] != (before.get(keys[0]) or {}).get("developer", ""):
         failures.append("developer was applied although the preview excluded it")
     print(f"saved view: {keys[-1]} is rank 1, {keys[0]} reads '{saved[keys[0]]['comments']}', "
-          f"developer left empty")
+          f"developer left as the table had it")
 
     again = post_file(
         f"/reports/{KIND}/{QUARTER}/analyze", "tpm_review.xlsx", edited,
         {**upload, "compare_with": "TPM"},
     )
     remaining = sorted({c["field"] for r in again["rows"] for c in r["changes"]})
-    print(f"vs TPM View: {again['unchanged_cells']} cells identical, "
+    print(f"vs the saved table: {again['unchanged_cells']} cells identical, "
           f"{len(again['identical'])} rows fully agree, still differs on {remaining}")
     if remaining != ["developer"]:
         failures.append(f"applied changes came back as differences: {remaining}")
     if not again["identical"]:
         failures.append("rows that now agree were not reported as identical")
-    if "TPM View" not in again["baseline_label"]:
+    if "The table as saved" not in again["baseline_label"]:
         failures.append(f"baseline not named: {again['baseline_label']}")
 
     # The same file against the live report has to show everything as incoming again,
@@ -341,7 +348,7 @@ def main():
 
     write_back_settles_the_file(failures, keys)
 
-    live = call("GET", f"/reports/{KIND}/{QUARTER}")
+    live = call("GET", f"/reports/{KIND}/{QUARTER}?role=LIVE")
     if any(r["developer"] or r["comments"] for r in live["items"]):
         failures.append("the import leaked into the live Jira view")
 

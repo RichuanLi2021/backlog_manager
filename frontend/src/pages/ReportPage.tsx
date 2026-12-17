@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
-import { exportUrl, getReport, listSnapshots, saveSnapshot, setBacklogFlags } from '../api'
+import {
+  exportUrl,
+  getReport,
+  getSettings,
+  resetColumnOrder,
+  saveColumnOrder,
+  saveSnapshot,
+  setBacklogFlags,
+} from '../api'
 import AuditDrawer from '../components/AuditDrawer'
 import BacklogTable from '../components/BacklogTable'
 import CapacityPanel from '../components/CapacityPanel'
@@ -13,9 +21,8 @@ import {
   type BacklogRow,
   type EditableField,
   type ReportDetail,
-  type SnapshotInfo,
+  type SettingsView,
   type UserInfo,
-  type ViewMode,
 } from '../types'
 import { useSync } from '../useSync'
 
@@ -39,24 +46,22 @@ function statusRank(status: string): [number, string] {
   return [Number.isNaN(lead) ? Number.MAX_SAFE_INTEGER : lead, status]
 }
 
-const VIEWS: { id: ViewMode; label: string }[] = [
-  { id: 'LIVE', label: 'Live (Jira)' },
-  { id: 'SE', label: 'SE View' },
-  { id: 'TPM', label: 'TPM View' },
-  { id: 'DEV', label: 'DEV View' },
-]
+// Column widths are a view setting of this browser only: resizing is not a change to
+// the report, is never saved for others, and never reaches an export or a spreadsheet.
+const WIDTHS_KEY = 'backlog.columnWidths'
+
+function storedWidths(): Record<string, number> {
+  try {
+    const value = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? '{}')
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch {
+    return {}
+  }
+}
 
 export default function ReportPage() {
   const { kind = '', quarter = '' } = useParams()
 
-  const [view, setView] = useState<ViewMode>('LIVE')
-  const [snapshotId, setSnapshotId] = useState<number | null>(null)
-  // Tagged with the view it belongs to: a list from the previous view must not be
-  // read as "this view has no snapshots" while the new request is still in flight.
-  const [snapshots, setSnapshots] = useState<{ view: ViewMode; items: SnapshotInfo[] }>({
-    view: 'LIVE',
-    items: [],
-  })
   const [detail, setDetail] = useState<ReportDetail | null>(null)
   const [rows, setRows] = useState<BacklogRow[]>([])
   const [sheet, setSheet] = useState('')
@@ -69,6 +74,12 @@ export default function ReportPage() {
 
   const [editor, setEditor] = useState<UserInfo | null>(null)
   const [promptOpen, setPromptOpen] = useState(false)
+  // The column order everyone shares, and a move waiting on Save / Discard.
+  const [savedOrder, setSavedOrder] = useState<string[] | null>(null)
+  const [orderSaved, setOrderSaved] = useState(false)
+  const [orderDraft, setOrderDraft] = useState<string[] | null>(null)
+  const [orderBusy, setOrderBusy] = useState(false)
+  const [widths, setWidths] = useState<Record<string, number>>(storedWidths)
   const [dirty, setDirty] = useState<Set<string>>(new Set())
   const [saving, setSaving] = useState(false)
   const [saveNote, setSaveNote] = useState<string | null>(null)
@@ -78,10 +89,11 @@ export default function ReportPage() {
 
   const editing = editor !== null
 
+  // The one shared table: live Jira data with the newest save laid over it.
   const load = useCallback(
-    async (targetView: ViewMode, targetSnapshot: number | null) => {
+    async () => {
       try {
-        const d = await getReport(kind, quarter, targetView, targetSnapshot)
+        const d = await getReport(kind, quarter)
         setDetail(d)
         setRows(d.items)
         setDirty(new Set())
@@ -97,38 +109,72 @@ export default function ReportPage() {
     [kind, quarter],
   )
 
-  const loadSnapshots = useCallback(
-    async (targetView: ViewMode) => {
-      if (targetView === 'LIVE') {
-        setSnapshots({ view: 'LIVE', items: [] })
-        return
-      }
-      try {
-        const items = await listSnapshots(kind, quarter, targetView)
-        setSnapshots({ view: targetView, items })
-      } catch (e) {
-        setError((e as Error).message)
-      }
-    },
-    [kind, quarter],
-  )
-
-  const sync = useSync(kind, () => load(view, snapshotId))
+  const sync = useSync(kind, () => load())
 
   useEffect(() => {
-    load(view, snapshotId)
-  }, [load, view, snapshotId])
+    load()
+  }, [load])
+
+  const applySettings = (s: SettingsView) => {
+    setSavedOrder(s.columns.map((c) => c.field))
+    setOrderSaved(s.columns_saved)
+  }
 
   useEffect(() => {
-    loadSnapshots(view)
-  }, [loadSnapshots, view])
+    getSettings()
+      .then(applySettings)
+      .catch(() => undefined) // the standard layout still works
+  }, [])
 
-  const switchView = (next: ViewMode) => {
-    if (editing && !window.confirm('Discard the changes you have not saved yet?')) return
-    setEditor(null)
-    setView(next)
-    setSnapshotId(null)
-    setSaveNote(null)
+  // Moving a column only changes this screen until Save in the popup.
+  const moveColumns = (order: string[]) =>
+    setOrderDraft(order.join(',') === (savedOrder ?? []).join(',') ? null : order)
+
+  // Resizing applies at once and stays in this browser; nothing to save or sync.
+  const resizeColumns = (next: Record<string, number>) => {
+    setWidths(next)
+    try {
+      localStorage.setItem(WIDTHS_KEY, JSON.stringify(next))
+    } catch {
+      // storage full or blocked: the widths still apply until the page is reloaded
+    }
+  }
+
+  const saveOrder = async () => {
+    if (!orderDraft) return
+    setOrderBusy(true)
+    setError(null)
+    try {
+      applySettings(await saveColumnOrder(orderDraft))
+      setOrderDraft(null)
+      setSaveNote(
+        'Column order saved for everyone. Excel exports and the next Update spreadsheet use it.',
+      )
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setOrderBusy(false)
+    }
+  }
+
+  const resetColumns = async () => {
+    if (!orderSaved) {
+      resizeColumns({}) // only this browser's widths to undo
+      return
+    }
+    if (!window.confirm('Put every column back in its standard place, for everyone? Widths you set in this browser go back to their defaults too.')) return
+    setOrderBusy(true)
+    setError(null)
+    try {
+      applySettings(await resetColumnOrder())
+      resizeColumns({})
+      setOrderDraft(null)
+      setSaveNote('Columns are back in the standard order.')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setOrderBusy(false)
+    }
   }
 
   const removedCount = useMemo(
@@ -141,7 +187,7 @@ export default function ReportPage() {
   )
 
   // Applied at once (not part of Save): removing a backlog or its stale tag is a
-  // call on the report itself, not on one role's snapshot. Rows are patched in place
+  // call on the report itself, not on a saved table. Rows are patched in place
   // so edits not saved yet survive.
   const handleFlags = async (row: BacklogRow, patch: BacklogFlagsPatch) => {
     if (!editor) return
@@ -229,9 +275,6 @@ export default function ReportPage() {
     setDeployTo('')
   }
 
-  // Null until this view's own list has arrived, so nothing is claimed too early.
-  const snapshotList = snapshots.view === view ? snapshots.items : null
-
   const handleEdit = (row: BacklogRow, field: EditableField, value: string) => {
     // Rank is a number and may repeat; anything unparseable clears it back to 0.
     const next = field === 'rank' ? Math.max(0, Math.trunc(Number(value)) || 0) : value
@@ -282,11 +325,10 @@ export default function ReportPage() {
       })
       setEditor(null)
       setSaveNote(
-        `Saved as ${saved.role} by ${saved.author_name || saved.author_email} at ${formatSyncTime(saved.created_at)}`,
+        `Saved by ${saved.author_name || saved.author_email} at ${formatSyncTime(saved.created_at)}. ` +
+          'The next Update spreadsheet writes these values into the file.',
       )
-      setView(saved.role)
-      setSnapshotId(saved.id)
-      await loadSnapshots(saved.role)
+      await load()
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -296,7 +338,7 @@ export default function ReportPage() {
 
   const cancelEdit = () => {
     setEditor(null)
-    load(view, snapshotId)
+    load()
   }
 
   const dirtyCount = dirty.size
@@ -376,11 +418,9 @@ export default function ReportPage() {
             </>
           ) : (
             <div className="edit-bar">
-              <span className="badge editing">
-                Edit as {editor!.role}: {editor!.name || editor!.email}
-              </span>
+              <span className="badge editing">Editing as {editor!.name || editor!.email}</span>
               <button className="primary" onClick={handleSave} disabled={saving}>
-                {saving ? 'Saving...' : `Save as ${editor!.role}`}
+                {saving ? 'Saving...' : 'Save'}
               </button>
               <button onClick={cancelEdit} disabled={saving}>
                 Cancel
@@ -393,20 +433,15 @@ export default function ReportPage() {
         </div>
 
         <div className="control-right">
-          <div className="view-block">
-            <div className="tabs view-tabs">
-              {VIEWS.map((v) => (
-                <button
-                  key={v.id}
-                  className={`tab ${v.id === view ? 'active' : ''}`}
-                  onClick={() => switchView(v.id)}
-                >
-                  {v.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
+          {activeSnapshot && (
+            <span
+              className="muted saved-by"
+              title="The table shows live Jira data with the values people last saved"
+            >
+              Last saved {formatSyncTime(activeSnapshot.created_at)} by{' '}
+              {activeSnapshot.author_name || activeSnapshot.author_email}
+            </span>
+          )}
           <UpdateButton
             lastSync={detail?.report.last_jira_sync_at ?? null}
             status={sync.status}
@@ -420,31 +455,6 @@ export default function ReportPage() {
       {error && <div className="error">{error}</div>}
       {saveNote && !error && <div className="notice">{saveNote}</div>}
 
-      {view !== 'LIVE' && snapshotList && (
-        <div className="snapshot-picker">
-          {snapshotList.length === 0 ? (
-            <span className="muted">
-              No {view} snapshot yet. Click Edit, then Save as {view}.
-            </span>
-          ) : (
-            <label className="muted">
-              <span>Snapshot</span>
-              <select
-                value={activeSnapshot?.id ?? snapshotList[0]?.id ?? ''}
-                onChange={(e) => setSnapshotId(Number(e.target.value))}
-              >
-                {snapshotList.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {formatSyncTime(s.created_at)} - {s.author_name || s.author_email}
-                    {s.label ? ` - ${s.label}` : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
-
       <BacklogTable
         rows={visibleRows}
         editing={editing}
@@ -457,6 +467,13 @@ export default function ReportPage() {
         onShowAudit={setAuditRow}
         onFlags={handleFlags}
         busyKey={flagBusy}
+        columnOrder={orderDraft ?? savedOrder}
+        columnWidths={widths}
+        onColumnOrderChange={moveColumns}
+        onColumnResize={resizeColumns}
+        onResetLayout={
+          !orderDraft && (orderSaved || Object.keys(widths).length > 0) ? resetColumns : null
+        }
         statusControl={
           <>
             <select
@@ -531,7 +548,6 @@ export default function ReportPage() {
         exportHref={exportUrl(
           kind,
           quarter,
-          view,
           activeSnapshot?.id ?? null,
           sheet,
           status === ALL_STATUS ? undefined : status,
@@ -541,10 +557,10 @@ export default function ReportPage() {
             deployTo: deployTo || undefined,
           },
         )}
-        exportLabel={`Download ${sheet}${filtersOn ? ' with the filters shown' : ''} as it stands in the ${view === 'LIVE' ? 'live' : view} view`}
+        exportLabel={`Download ${sheet}${filtersOn ? ' with the filters shown' : ''} as the table shows it`}
         // Every region sheet in one workbook, which is what the Analyzer and the
         // Updater need to cover more than the tab you happen to be looking at.
-        exportAllHref={exportUrl(kind, quarter, view, activeSnapshot?.id ?? null)}
+        exportAllHref={exportUrl(kind, quarter, activeSnapshot?.id ?? null)}
         exportAllLabel={`Download all ${detail?.sheets.length ?? 0} region sheets in one workbook, for sharing or for the Analyzer and Updater`}
       />
       </>
@@ -555,10 +571,34 @@ export default function ReportPage() {
           onCancel={() => setPromptOpen(false)}
           onIdentified={(user) => {
             setPromptOpen(false)
-            setEditor(user)
             setSaveNote(null)
+            setEditor(user)
           }}
         />
+      )}
+
+      {orderDraft && (
+        <div
+          className="layout-popup"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="layout-popup-title"
+        >
+          <strong id="layout-popup-title">Save this column order?</strong>
+          <p>
+            You moved columns. Saving makes this the order for everyone: this dashboard,
+            Excel exports and the next Update spreadsheet. You can keep moving columns
+            before you decide.
+          </p>
+          <div className="layout-popup-actions">
+            <button className="primary" onClick={saveOrder} disabled={orderBusy}>
+              {orderBusy ? 'Saving...' : 'Save order'}
+            </button>
+            <button onClick={() => setOrderDraft(null)} disabled={orderBusy}>
+              Discard
+            </button>
+          </div>
+        </div>
       )}
 
       {auditRow && <AuditDrawer row={auditRow} onClose={() => setAuditRow(null)} />}

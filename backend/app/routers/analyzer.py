@@ -32,8 +32,9 @@ from ..schemas import (
 from ..services import jira_sync, spreadsheet_analyzer, spreadsheet_updater
 from ..services.spreadsheet_analyzer import USER_FIELDS, AnalyzerError
 from ..services.spreadsheet_layout import JIRA_FIELDS
+from ..services.spreadsheet_layout import USER_FIELDS as SHEET_USER_FIELDS
 from .reports import _report_info, _rows
-from .snapshots import EDITABLE_ROLES, latest_snapshot, to_info
+from .snapshots import EDITABLE_ROLES, newest_snapshot, snapshot_values, to_info
 
 router = APIRouter(prefix="/api", tags=["analyzer"])
 
@@ -75,8 +76,12 @@ def _editor(db: Session, author_email: str) -> User:
     return user
 
 
-def _target(role: str) -> str:
-    value = (role or "").strip().upper()
+def _target(role: str | None, user: User) -> str:
+    """The role a save is recorded under: the saver's own unless one is named.
+
+    There are no per-role views any more; the role only labels who saved.
+    """
+    value = (role or "").strip().upper() or user.role
     if value not in EDITABLE_ROLES:
         raise HTTPException(
             status_code=400,
@@ -115,34 +120,75 @@ def _current(db: Session, kind: str, quarter: str, snapshot=None):
     return rows
 
 
+# What "Update spreadsheet" may write: Jira's columns, plus the ones people fill in
+# on the dashboard (rank, package, developer, ETAs, comments).
+REFRESH_FIELDS = JIRA_FIELDS + SHEET_USER_FIELDS
+# A dashboard value that is blank never blanks a cell typed in Excel.
+KEEP_FILLED = frozenset(SHEET_USER_FIELDS)
+
+
+def table_state(db: Session, kind: str, quarter: str):
+    """The dashboard as it stands: live Jira plus the newest save, and what to write.
+
+    With nothing saved yet the user columns are empty everywhere, so only Jira's
+    columns are offered.
+    """
+    snapshot = newest_snapshot(db, kind, quarter)
+    current = _current(db, kind, quarter, snapshot)
+    if not snapshot:
+        return current, JIRA_FIELDS
+    # A rank nobody saved is only the row's position on screen, which shifts with
+    # filters and stale rows; it must never overwrite a rank typed in the file.
+    saved = snapshot_values(db, snapshot.id)
+    for row in current:
+        kept = saved.get((row.sheet, row.key))
+        if kept is None or not kept.rank:
+            row.rank = 0
+    return current, REFRESH_FIELDS
+
+
+def chosen_fields(selected, available: tuple[str, ...]) -> tuple[str, ...]:
+    """The columns ticked on the Updater; none ticked means all that are available."""
+    names = tuple(f.strip() for f in (selected or ()) if f and f.strip())
+    if not names:
+        return available
+    unknown = [f for f in names if f not in REFRESH_FIELDS]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"unknown columns: {', '.join(unknown)}")
+    return names
+
+
 LIVE = "LIVE"
 
 
-def _baseline(db: Session, kind: str, quarter: str, compare_with: str, fallback: str):
-    """Which state the upload is measured against: a role's latest save, or live Jira."""
-    choice = (compare_with or fallback).strip().upper()
-    if choice in ("", "LATEST", "REPORT"):
+SAVED = "SAVED"
+
+
+def _baseline(db: Session, kind: str, quarter: str, compare_with: str):
+    """Which state the upload is measured against: the table as last saved, or live Jira.
+
+    The old role names (SE/TPM/DEV) still mean the saved table, so older clients work.
+    """
+    choice = (compare_with or SAVED).strip().upper()
+    if choice in ("LATEST", "REPORT"):
         choice = LIVE
-    if choice != LIVE and choice not in EDITABLE_ROLES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"compare_with must be {LIVE} or one of {', '.join(EDITABLE_ROLES)}",
-        )
+    if choice != LIVE and choice != SAVED and choice not in EDITABLE_ROLES:
+        raise HTTPException(status_code=400, detail=f"compare_with must be {LIVE} or {SAVED}")
     if choice == LIVE:
         return LIVE, None, "Latest backlog report (live Jira)"
 
-    snapshot = latest_snapshot(db, kind, quarter, choice)
+    snapshot = newest_snapshot(db, kind, quarter)
     if snapshot is None:
         return (
-            choice,
+            SAVED,
             None,
-            f"{choice} View - nothing saved yet, so every value in the file is new",
+            "The table - nothing saved yet, so every value in the file is new",
         )
     label = (
-        f"{choice} View - saved {snapshot.created_at:%Y-%m-%d %H:%M} by "
+        f"The table as saved {snapshot.created_at:%Y-%m-%d %H:%M} by "
         f"{snapshot.author_name or snapshot.author_email}"
     )
-    return choice, snapshot, label
+    return SAVED, snapshot, label
 
 
 def _stale_jira_cells(data: bytes, name: str, current, kind: str, quarter: str) -> int:
@@ -160,7 +206,7 @@ async def analyze_spreadsheet(
     quarter: str,
     file: UploadFile = File(...),
     author_email: str = Form(...),
-    target_role: str = Form(...),
+    target_role: str = Form(default=""),
     compare_with: str = Form(default=""),
     db: Session = Depends(get_db),
 ):
@@ -168,7 +214,7 @@ async def analyze_spreadsheet(
     started = perf_counter()
     _scope(kind)
     user = _editor(db, author_email)
-    role = _target(target_role)
+    role = _target(target_role, user)
     data = await _bytes_of(file)
     name = file.filename or "upload.xlsx"
 
@@ -177,7 +223,7 @@ async def analyze_spreadsheet(
     except AnalyzerError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    choice, baseline, label = _baseline(db, kind, quarter, compare_with, role)
+    choice, baseline, label = _baseline(db, kind, quarter, compare_with)
     current = _current(db, kind, quarter, baseline)
     result = spreadsheet_analyzer.compare(parsed, current)
 
@@ -241,18 +287,19 @@ def _accepted(changes: list[ApplyChange]) -> dict[tuple[str, str], dict[str, str
     return out
 
 
-def _base_snapshot(db: Session, kind: str, quarter: str, role: str, based_on_id: int | None):
+def _base_snapshot(db: Session, kind: str, quarter: str, based_on_id: int | None):
+    """The saved table a write builds on: the one named, else the newest from anyone."""
     if based_on_id is None:
-        return latest_snapshot(db, kind, quarter, role)
+        return newest_snapshot(db, kind, quarter)
     base = db.get(ReportSnapshot, based_on_id)
     if base is None:
         raise HTTPException(status_code=404, detail="snapshot not found")
-    if (base.report_kind, base.quarter, base.role) != (kind, quarter, role):
+    if (base.report_kind, base.quarter) != (kind, quarter):
         raise HTTPException(
             status_code=400,
             detail=(
-                f"snapshot {base.id} belongs to {base.report_kind} {base.quarter} "
-                f"{base.role}, not {kind} {quarter} {role}."
+                f"snapshot {base.id} belongs to {base.report_kind} {base.quarter}, "
+                f"not {kind} {quarter}."
             ),
         )
     return base
@@ -286,13 +333,13 @@ def _merged(db: Session, kind: str, quarter: str, base, accepted) -> list[Backlo
 def apply_analysis(
     kind: str, quarter: str, body: ApplyAnalysisRequest, db: Session = Depends(get_db)
 ):
-    """Save the accepted changes as a new snapshot of the chosen role's view."""
+    """Save the accepted changes as a new save of the shared table."""
     _scope(kind)
     user = _editor(db, body.author_email)
-    role = _target(body.target_role)
+    role = _target(body.target_role, user)
 
     accepted = _accepted(body.changes)
-    base = _base_snapshot(db, kind, quarter, role, body.based_on_id)
+    base = _base_snapshot(db, kind, quarter, body.based_on_id)
     # The whole view is rewritten, so the snapshot stays complete on its own: rows the
     # upload never touched keep the values and order the target view already had.
     current = _rows(db, kind, quarter, include_archived=True, snapshot=base)
@@ -365,8 +412,8 @@ def _writeback(
 ):
     """Shared setup for previewing and downloading the reviewer's own file, updated."""
     _scope(kind)
-    _editor(db, author_email)
-    role = _target(target_role)
+    user = _editor(db, author_email)
+    role = _target(target_role, user)
     try:
         raw = json.loads(changes or "[]")
         parsed = [ApplyChange.model_validate(item) for item in raw]
@@ -374,7 +421,7 @@ def _writeback(
         raise HTTPException(status_code=400, detail=f"changes is not valid: {exc}") from exc
 
     accepted = _accepted(parsed)
-    base = _base_snapshot(db, kind, quarter, role, None)
+    base = _base_snapshot(db, kind, quarter, None)
     return role, _merged(db, kind, quarter, base, accepted)
 
 
@@ -384,7 +431,7 @@ async def preview_updated_file(
     quarter: str,
     file: UploadFile = File(...),
     author_email: str = Form(...),
-    target_role: str = Form(...),
+    target_role: str = Form(default=""),
     changes: str = Form(default="[]"),
     db: Session = Depends(get_db),
 ):
@@ -411,7 +458,7 @@ async def download_updated_file(
     quarter: str,
     file: UploadFile = File(...),
     author_email: str = Form(...),
-    target_role: str = Form(...),
+    target_role: str = Form(default=""),
     changes: str = Form(default="[]"),
     db: Session = Depends(get_db),
 ):
@@ -473,17 +520,9 @@ def outside_rows(data: bytes, name: str, current, kind: str, quarter: str, field
     return rows, None
 
 
-def _fields(selected: str | None) -> tuple[str, ...]:
-    """Which Jira columns to refresh. Empty means all of them."""
-    if not selected or not selected.strip():
-        return JIRA_FIELDS
-    names = tuple(f.strip() for f in selected.split(",") if f.strip())
-    unknown = [f for f in names if f not in JIRA_FIELDS]
-    if unknown:
-        raise HTTPException(
-            status_code=400, detail=f"not Jira-owned columns: {', '.join(unknown)}"
-        )
-    return names
+def _fields(selected: str | None, available: tuple[str, ...]) -> tuple[str, ...]:
+    """Which columns to refresh, from a comma list. Empty means all available."""
+    return chosen_fields((selected or "").split(","), available)
 
 
 @router.post("/reports/{kind}/{quarter}/refresh-file", response_model=FileUpdatePlan)
@@ -503,10 +542,12 @@ async def plan_file_refresh(
 
     try:
         name = file.filename or "upload.xlsx"
-        current = _current(db, kind, quarter)
-        outside, warning = outside_rows(data, name, current, kind, quarter, _fields(fields))
+        current, available = table_state(db, kind, quarter)
+        picked = _fields(fields, available)
+        outside, warning = outside_rows(data, name, current, kind, quarter, JIRA_FIELDS)
         plan = spreadsheet_updater.plan_update(
-            data, name, current, kind, quarter, report.last_jira_sync_at, _fields(fields), outside
+            data, name, current, kind, quarter, report.last_jira_sync_at, picked, outside,
+            keep_filled=KEEP_FILLED,
         )
         if warning:
             plan.warnings.append(warning)
@@ -534,8 +575,9 @@ async def download_refreshed_file(
     name = file.filename or "upload.xlsx"
 
     try:
-        current = _current(db, kind, quarter)
-        outside, _warning = outside_rows(data, name, current, kind, quarter, _fields(fields))
+        current, available = table_state(db, kind, quarter)
+        picked = _fields(fields, available)
+        outside, _warning = outside_rows(data, name, current, kind, quarter, JIRA_FIELDS)
         updated, _plan = spreadsheet_updater.build_updated_workbook(
             data,
             name,
@@ -543,10 +585,11 @@ async def download_refreshed_file(
             kind,
             quarter,
             report.last_jira_sync_at,
-            _fields(fields),
+            picked,
             add_new=add_new,
             flag_gone=flag_gone,
             outside=outside,
+            keep_filled=KEEP_FILLED,
         )
     except AnalyzerError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

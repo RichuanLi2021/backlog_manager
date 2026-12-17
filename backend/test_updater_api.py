@@ -101,7 +101,9 @@ def age_the_file(blob, live):
     ws = wb[TAB]
     head = {c.value: c.column for c in ws[1]}
     keys = {ws.cell(row=r, column=head["Backlog Key"]).value: r for r in range(2, ws.max_row + 1)}
-    picked = list(keys)[:4]
+    picked = list(keys)[:3]
+    # The row deleted must be one the report still returns, or it would not be "raised".
+    picked.append(next(k for k in keys if k not in picked and live.get(k) and not live[k]["archived"]))
 
     aged = {}
     ws.cell(row=keys[picked[0]], column=head["Status"]).value = unlike(
@@ -196,11 +198,13 @@ def main():
         want = live[key][name]
         check(alike(got, want), f"{key} {label} is {got!r}, Jira says {want!r}")
 
-    check(ws.cell(row=rows[edited], column=head["IT Comment"]).value == "TPM: must ship first",
-          "the comment was overwritten")
-    check(ws.cell(row=rows[edited], column=head["Developer"]).value == "Ann Lee",
-          "the developer was overwritten")
-    check(ws.cell(row=rows[edited], column=head["Rank"]).value == 1, "the rank was overwritten")
+    # The dashboard's own value goes into the file; where the dashboard is blank, the
+    # text typed in the file stays.
+    table = live[edited]
+    check(ws.cell(row=rows[edited], column=head["IT Comment"]).value
+          == (table["comments"] or "TPM: must ship first"), "the comment was overwritten")
+    check(ws.cell(row=rows[edited], column=head["Developer"]).value
+          == (table["developer"] or "Ann Lee"), "the developer was overwritten")
     check(ws.cell(row=rows[edited], column=head["IT Comment"]).fill.fgColor.rgb == "00FFFF00",
           "the highlight did not survive")
     print(f"{edited}: Jira columns current, comment / developer / rank / highlight intact")

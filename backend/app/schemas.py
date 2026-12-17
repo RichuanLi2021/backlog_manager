@@ -323,7 +323,8 @@ class ApplyChange(BaseModel):
 
 class ApplyAnalysisRequest(BaseModel):
     author_email: str
-    target_role: EditableRole
+    # Kept for old clients; the save goes into the one shared table either way.
+    target_role: EditableRole | None = None
     label: str = ""
     based_on_id: int | None = None
     changes: list[ApplyChange]

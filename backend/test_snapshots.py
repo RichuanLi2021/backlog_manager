@@ -2,7 +2,8 @@
 
 Adds users to each group, identifies them the way the Edit prompt does, saves a
 snapshot as SE, re-runs a live Jira sync, and confirms the snapshot is unchanged
-and still separate from the live view.
+and still separate from the live view (?role=LIVE; with no role the report shows
+the newest save, which is the one shared table).
 """
 import json
 import os
@@ -80,7 +81,7 @@ def main():
         failures.append(f"unknown user should 404, got {unknown}")
     print(f"identify by name -> {by_name.get('role')}, by email -> {by_email.get('role')}, unknown -> 404")
 
-    live, _ = rows_for()
+    live, _ = rows_for("?role=LIVE")
     if len(live) < 3:
         print("no live rows; run a sync first")
         return 1
@@ -140,7 +141,7 @@ def main():
     if se_rows[0]["key"] != keys[2]:
         failures.append(f"SE view rank order wrong: {se_rows[0]['key']} != {keys[2]}")
 
-    live_after, _ = rows_for()
+    live_after, _ = rows_for("?role=LIVE")
     if any(r["developer"] or r["comments"] for r in live_after):
         failures.append("live view was polluted by the snapshot")
 

@@ -7,6 +7,7 @@ import {
   downloadUpdatedFile,
   previewUpdatedFile,
 } from '../api'
+import { backlogStatusClass } from '../backlogStatus'
 import IdentityPrompt from '../components/IdentityPrompt'
 import { formatSyncTime } from '../ndp'
 import {
@@ -695,7 +696,9 @@ function DiffCard({
           onChange={() => setMany(ids, kept !== ids.length)}
         />
         <strong>{row.key}</strong>
-        {row.status && <span className="badge">{row.status}</span>}
+        {row.status && (
+          <span className={`badge ${backlogStatusClass(row.status)}`}>{row.status}</span>
+        )}
         {row.archived && <span className="badge stale">stale</span>}
         <span className="diff-title" title={row.summary}>
           {row.summary}

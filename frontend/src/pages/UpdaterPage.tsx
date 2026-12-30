@@ -12,6 +12,7 @@ import {
   templateUrl,
   updateSharePointFile,
 } from '../api'
+import { anyStatusClass, backlogStatusClass } from '../backlogStatus'
 import IdentityPrompt from '../components/IdentityPrompt'
 import { formatSyncTime, ndpStatusClass } from '../ndp'
 import {
@@ -60,7 +61,7 @@ function ProgressTable({ title, rows, unit }: { title: string; rows: StatusCount
             return (
               <tr key={r.status}>
                 <td>
-                  <span className={`badge ${ndpStatusClass(r.status)}`}>{r.status}</span>
+                  <span className={`badge ${anyStatusClass(r.status)}`}>{r.status}</span>
                 </td>
                 <td className="numeric">{r.in_file}</td>
                 <td className="numeric">
@@ -459,6 +460,7 @@ export default function UpdaterPage() {
         `Updated ${result.file.name} on SharePoint` +
           (result.renamed_from ? ` (renamed from ${result.renamed_from})` : '') +
           `: ${result.cells_updated} cells, ` +
+          (result.cells_coloured ? `${result.cells_coloured} status cells coloured, ` : '') +
           `${result.rows_added} backlogs added, ${result.rows_flagged} flagged. OneDrive is ` +
           `uploading it now. The previous version is in SharePoint's version history, ` +
           `and a copy was kept at ${result.backup}.`,
@@ -572,6 +574,7 @@ export default function UpdaterPage() {
     plan !== null &&
     visible.length === 0 &&
     plan.layout_changes.length === 0 &&
+    plan.cells_to_colour === 0 &&
     !(addNew && plan.new_rows.length) &&
     !(flagGone && plan.gone_rows.length)
 
@@ -832,6 +835,16 @@ export default function UpdaterPage() {
               </div>
             )}
 
+            {plan.cells_to_colour > 0 && (
+              <div className="card notes-card layout-card">
+                <div className="notes-head">
+                  <span className="badge tag-status">Colours</span>
+                  {plan.cells_to_colour} Status and NDP Status cell
+                  {plan.cells_to_colour === 1 ? '' : 's'} will be coloured to match the dashboard
+                </div>
+              </div>
+            )}
+
             {plan.progress && <ProgressPanel progress={plan.progress} />}
 
             <div className="table-status analyzer-actions">
@@ -844,7 +857,7 @@ export default function UpdaterPage() {
                 ))}
               </select>
               {staleFields.length === 0 ? (
-                <span className="muted">Nothing in this file is out of date.</span>
+                <span className="muted">No value in this file is out of date.</span>
               ) : (
                 staleFields.map((name) => (
                   <label
@@ -938,7 +951,9 @@ export default function UpdaterPage() {
                               <li key={r.key}>
                                 <span className="badge tag-new">New</span>{' '}
                                 <strong>{r.key}</strong> {r.summary}
-                                <span className="badge">{r.status || 'no status'}</span>
+                                <span className={`badge ${backlogStatusClass(r.status)}`}>
+                                  {r.status || 'no status'}
+                                </span>
                                 {r.ndp_status && (
                                   <span className={`badge ${ndpStatusClass(r.ndp_status)}`}>
                                     {r.ndp_status}
@@ -1061,7 +1076,7 @@ export default function UpdaterPage() {
                               <td className="wide change-old">{c.in_file || '—'}</td>
                               <td
                                 className={`wide change-new ${
-                                  c.field === 'ndp_status' ? ndpStatusClass(c.current) : ''
+                                  STATUS_FIELDS.has(c.field) ? anyStatusClass(c.current) : ''
                                 }`}
                               >
                                 {c.current || '—'}

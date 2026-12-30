@@ -92,6 +92,14 @@ repaints every NDP Status cell on the working tabs, so an unchanged status gets 
 and a status that moves to an uncoloured one loses the old colour; any other fill is
 someone's own highlight and is left alone.
 
+**Backlog status colours**, also the same on screen and in every workbook, by workflow
+stage: 10 grey (`EBECF0`), 20 and 30 orange (`FFDFBA`), 40 to 60 blue (`DEEBFF`), 70 light
+red (`FFD9D5`), 80 yellow (`FFF3A3`), 90 blue, 95 and 100 green (`E6FBC2`). 99-OnHold is
+blue, as in the Jira workflow diagram. Status cells are repainted on each update like NDP
+Status ones, whichever columns are ticked, and a file that only lacks its colours can still
+be updated. The mapping lives in `frontend/src/backlogStatus.ts` and in `BACKLOG_FILLS` in
+`backend/app/services/excel_export.py`; a test keeps the two the same.
+
 ### Jira credentials
 
 ```
@@ -313,6 +321,8 @@ IT Leader Approved, IIC Approved, QC Approved, Verified, and whatever else Jira 
 so you can look at one status at a time or all of them together. Counts follow the region
 sheet you are on.
 - NDP status color-coded with the skill's palette (QC Approved red, IIC yellow, and so on)
+- Under each NDP, and under *(no NDP)*, backlogs are grouped by their own status in workflow
+  order (10, 20, 30, ...). Click a group to fold it
 - Every NDP carries how long it has been in its status, and the row is tinted to match.
   See [How long NDPs sit in a status](#how-long-ndps-sit-in-a-status)
 
@@ -535,7 +545,7 @@ flowchart LR
 | **Sections the preview by tab** | Changes are grouped under the worksheet they came from — `NA_GL`, `LAC_GL`, and for AR_GL all six — never interleaved into one flat list. Each section counts its cells and its status moves |
 | **Tags what kind of change it is** | Backlogs the file has never seen are tagged **New** in green, on a green panel. Movement in Status or NDP Status is tagged **Status Update** in the same amber as *IT Exec Approved*. Rows Jira stopped returning are tagged **Removed** |
 | **Records what it did** | An `update log` sheet lists every cell it changed, was → now, plus the counts and the Jira timestamp behind them |
-| **Colors NDP status** | A refreshed NDP Status cell is refilled with the skill's palette, so an approval is visible at a glance |
+| **Colors Status and NDP Status** | Every cell in both columns carries its status's colour, so an approval or a backlog moving on is visible at a glance |
 | **Re-stamps the timestamp** | An `about` or `summary` sheet claiming an old "Jira last updated" is corrected |
 
 The comparison ignores cosmetic differences — whitespace, casing, `8` against `8.0`, a

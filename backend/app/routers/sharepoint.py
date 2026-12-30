@@ -154,6 +154,7 @@ def update_file(
             file=_file(sharepoint.info(path), kind),
             renamed_from=renamed_from,
             cells_updated=len(plan.changes),
+            cells_coloured=plan.cells_to_colour,
             rows_added=len(plan.new_rows) if body.add_new else 0,
             rows_flagged=len(plan.gone_rows) if body.flag_gone else 0,
             backup=str(backup),

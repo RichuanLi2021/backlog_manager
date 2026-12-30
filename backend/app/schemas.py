@@ -256,6 +256,8 @@ class FileUpdatePlan(BaseModel):
     progress: FileProgress | None = None
     # One line per tab the standard-layout pass rearranges, e.g. Comments -> IT Comment.
     layout_changes: list[str] = []
+    # Status and NDP Status cells whose fill does not match their status.
+    cells_to_colour: int = 0
 
 
 class SharePointFile(BaseModel):
@@ -309,6 +311,7 @@ class SharePointUpdateResult(BaseModel):
     # The file's name before the update put today's date in it, when it changed.
     renamed_from: str | None = None
     cells_updated: int
+    cells_coloured: int = 0
     rows_added: int
     rows_flagged: int
     backup: str

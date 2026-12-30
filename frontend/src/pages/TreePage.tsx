@@ -2,8 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams } from 'react-router-dom'
 
 import { getNdpAgeRules, getTree, refreshNdpAges } from '../api'
+import { backlogStatusClass, groupByBacklogStatus } from '../backlogStatus'
 import { NDP_LEGEND, formatSyncTime, ndpStatusClass } from '../ndp'
-import type { NdpAgeLevel, NdpAgeRules, TreeNdp, TreeRelease, TreeSheet } from '../types'
+import type {
+  NdpAgeLevel,
+  NdpAgeRules,
+  TreeBacklog,
+  TreeNdp,
+  TreeRelease,
+  TreeSheet,
+} from '../types'
 
 const ALL = 'ALL'
 const NO_STATUS = 'N/A'
@@ -135,6 +143,38 @@ function ReleaseNode({ release }: { release: TreeRelease }) {
   )
 }
 
+function BacklogNode({ backlog: b }: { backlog: TreeBacklog }) {
+  return (
+    <div className="tree-node">
+      <div className="tree-row">
+        <span className="toggle" />
+        <span className="key">{b.key}</span>
+        <span className="title">{b.summary}</span>
+        <span className="muted">
+          {b.developer || b.assignee} &middot; {b.spent_h}/{b.est_h}h
+        </span>
+      </div>
+    </div>
+  )
+}
+
+function StatusNode({ status, backlogs }: { status: string; backlogs: TreeBacklog[] }) {
+  const [open, setOpen] = useState(true)
+
+  return (
+    <div className="tree-node">
+      <div className="tree-row status-row" onClick={() => setOpen(!open)}>
+        <span className="toggle">{open ? '▾' : '▸'}</span>
+        <span className={`badge ${backlogStatusClass(status)}`}>{status || 'No status'}</span>
+        <span className="muted">
+          {backlogs.length} backlog{backlogs.length === 1 ? '' : 's'}
+        </span>
+      </div>
+      {open && backlogs.map((b) => <BacklogNode key={b.id} backlog={b} />)}
+    </div>
+  )
+}
+
 function NdpNode({ ndp }: { ndp: TreeNdp }) {
   const [open, setOpen] = useState(true)
 
@@ -148,18 +188,8 @@ function NdpNode({ ndp }: { ndp: TreeNdp }) {
         <span className="muted">{ndp.deploy_date}</span>
       </div>
       {open &&
-        ndp.backlogs.map((b) => (
-          <div className="tree-node" key={b.id}>
-            <div className="tree-row">
-              <span className="toggle" />
-              <span className="key">{b.key}</span>
-              <span className="title">{b.summary}</span>
-              <span className="badge">{b.status}</span>
-              <span className="muted">
-                {b.developer || b.assignee} &middot; {b.spent_h}/{b.est_h}h
-              </span>
-            </div>
-          </div>
+        groupByBacklogStatus(ndp.backlogs).map((g) => (
+          <StatusNode key={g.status} status={g.status} backlogs={g.items} />
         ))}
     </div>
   )

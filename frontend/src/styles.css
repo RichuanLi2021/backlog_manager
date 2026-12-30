@@ -18,6 +18,14 @@
   --ndp-iic: #fff2cc;
   --ndp-exec: #ffe699;
   --ndp-verified: #c6efce;
+
+  /* Backlog status, by workflow stage; see backlogStatus.ts. */
+  --bs-grey: #ebecf0;
+  --bs-orange: #ffdfba;
+  --bs-blue: #deebff;
+  --bs-red: #ffd9d5;
+  --bs-yellow: #fff3a3;
+  --bs-green: #e6fbc2;
 }
 
 * {
@@ -526,6 +534,42 @@ tr.archived td {
 
 .ndp-verified {
   background: var(--ndp-verified) !important;
+}
+
+.bs-grey {
+  background: var(--bs-grey) !important;
+  border-color: #c5cad4;
+  color: #42526e;
+}
+
+.bs-orange {
+  background: var(--bs-orange) !important;
+  border-color: #efb57c;
+  color: #8a3c00;
+}
+
+.bs-blue {
+  background: var(--bs-blue) !important;
+  border-color: #aac8f5;
+  color: #0747a6;
+}
+
+.bs-red {
+  background: var(--bs-red) !important;
+  border-color: #f0a9a1;
+  color: #a32014;
+}
+
+.bs-yellow {
+  background: var(--bs-yellow) !important;
+  border-color: #dfca55;
+  color: #5f4b00;
+}
+
+.bs-green {
+  background: var(--bs-green) !important;
+  border-color: #b9d97e;
+  color: #3f5f12;
 }
 
 td.editable {
@@ -1107,6 +1151,10 @@ table.grid tr.skipped td.change-new {
 
 .tree-row:hover {
   background: #f5f7fb;
+}
+
+.tree-row.status-row {
+  cursor: pointer;
 }
 
 .tree-row .toggle {

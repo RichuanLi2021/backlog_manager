@@ -34,6 +34,7 @@ import {
 import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 
 import EditableCell from './EditableCell'
+import { backlogStatusClass } from '../backlogStatus'
 import { ndpStatusClass } from '../ndp'
 import type { BacklogFlagsPatch, BacklogRow, EditableField } from '../types'
 
@@ -223,6 +224,13 @@ function Row({
         if (col.id === 'ndp_status') {
           return (
             <td key={col.id} className={ndpStatusClass(String(value))}>
+              {String(value ?? '')}
+            </td>
+          )
+        }
+        if (col.id === 'status') {
+          return (
+            <td key={col.id} className={backlogStatusClass(String(value ?? ''))}>
               {String(value ?? '')}
             </td>
           )

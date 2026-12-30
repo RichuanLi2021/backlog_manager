@@ -339,6 +339,8 @@ export interface FileUpdatePlan {
   progress: FileProgress | null
   /** One line per tab the standard-layout pass rearranges. */
   layout_changes: string[]
+  /** Status and NDP Status cells whose fill does not match their status. */
+  cells_to_colour: number
 }
 
 export interface StatusCount {
@@ -386,6 +388,7 @@ export interface SharePointUpdateResult {
   file: SharePointFile
   renamed_from: string | null
   cells_updated: number
+  cells_coloured: number
   rows_added: number
   rows_flagged: number
   backup: string

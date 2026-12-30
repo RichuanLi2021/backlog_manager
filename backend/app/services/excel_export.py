@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from io import BytesIO
 
@@ -97,6 +98,43 @@ NDP_FILLS = {
     "Verified": PatternFill("solid", fgColor="C6EFCE"),
 }
 
+# Backlog status by its number in the Jira workflow ("70-InCoding"), the same colours
+# the pages use: frontend/src/backlogStatus.ts and the --bs-* values in styles.css.
+_GREY, _ORANGE, _BLUE, _RED, _YELLOW, _GREEN = (
+    PatternFill("solid", fgColor=c)
+    for c in ("EBECF0", "FFDFBA", "DEEBFF", "FFD9D5", "FFF3A3", "E6FBC2")
+)
+BACKLOG_FILLS = {
+    10: _GREY,
+    20: _ORANGE,
+    30: _ORANGE,
+    40: _BLUE,
+    50: _BLUE,
+    60: _BLUE,
+    70: _RED,
+    80: _YELLOW,
+    90: _BLUE,
+    95: _GREEN,
+    99: _BLUE,  # on hold
+    100: _GREEN,
+}
+
+
+def ndp_status_fill(status: str | None) -> PatternFill | None:
+    return NDP_FILLS.get((status or "").strip())
+
+
+def backlog_status_fill(status: str | None) -> PatternFill | None:
+    stage = re.match(r"\s*(\d+)\s*-", status or "")
+    return BACKLOG_FILLS.get(int(stage[1])) if stage else None
+
+
+# The columns coloured by their value, and every colour each one can carry.
+STATUS_FILLS = {
+    "ndp_status": (ndp_status_fill, tuple(NDP_FILLS.values())),
+    "status": (backlog_status_fill, tuple(BACKLOG_FILLS.values())),
+}
+
 
 def _width(field: str) -> int:
     if field in WIDE:
@@ -126,7 +164,6 @@ def build_workbook(
     wb = Workbook()
     wb.remove(wb.active)
     columns = standard_columns()
-    ndp_status_col = [field for field, _ in columns].index("ndp_status") + 1
 
     for sheet in sheets or dict.fromkeys(r.sheet for r in rows):
         ws = wb.create_sheet(priority_tab(sheet, quarter) if quarter else sheet[:31])
@@ -137,9 +174,11 @@ def build_workbook(
 
         for row in (r for r in rows if r.sheet == sheet):
             ws.append([getattr(row, field) for field, _ in columns])
-            fill = NDP_FILLS.get((row.ndp_status or "").strip())
-            if fill:
-                ws.cell(row=ws.max_row, column=ndp_status_col).fill = fill
+            for index, (field, _) in enumerate(columns, start=1):
+                if field in STATUS_FILLS:
+                    fill = STATUS_FILLS[field][0](getattr(row, field))
+                    if fill:
+                        ws.cell(row=ws.max_row, column=index).fill = fill
 
         for index, (field, _) in enumerate(columns, start=1):
             ws.column_dimensions[get_column_letter(index)].width = _width(field)

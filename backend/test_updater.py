@@ -407,6 +407,82 @@ def test_ndp_status_cells_are_painted_by_status():
     print("NDP Status: unchanged Open painted blue, stale blue cleared, own highlights kept")
 
 
+def test_backlog_status_cells_are_painted_by_status():
+    """Status is coloured by workflow stage, in exports and in files people work in."""
+    from app.services.excel_export import build_workbook
+
+    def rgb(cell):
+        c = cell.fill.fgColor.rgb
+        return c[-6:].upper() if cell.fill.fill_type and isinstance(c, str) else ""
+
+    stages = {
+        "10-Placeholder": "EBECF0", "20-RequirementCompleted": "FFDFBA",
+        "30-RequirementAccepted": "FFDFBA", "40-SpecDone": "DEEBFF",
+        "50-BacklogAccepted": "DEEBFF", "60-AccurateEstDone": "DEEBFF",
+        "70-InCoding": "FFD9D5", "80-InTesting": "FFF3A3", "90-UATReady": "DEEBFF",
+        "95-Deployed": "E6FBC2", "99-OnHold": "DEEBFF", "100-Done": "E6FBC2", "": "",
+    }
+    rows = [row(f"CISGL-{i}", status=s) for i, s in enumerate(stages, start=1)]
+    exported = build_workbook(rows, [], quarter="2026Q3")
+    ws = load_workbook(BytesIO(exported)).worksheets[0]
+    col = by_header(ws)
+    for r, (status, want) in enumerate(stages.items(), start=2):
+        got = rgb(ws.cell(row=r, column=col["Status"]))
+        check(got == want, f"exported {status or 'blank'} is {got or 'plain'}, want {want or 'plain'}")
+    plan = plan_update(exported, "GL.xlsx", rows, "GL", "2026Q3", None)
+    check(plan.cells_to_colour == 0, f"a fresh export has {plan.cells_to_colour} cells to colour")
+
+    # The same file from before Status was coloured: every value current, no colours,
+    # and one Status cell with nothing in it that somebody highlighted.
+    wb = load_workbook(BytesIO(exported))
+    ws = wb.worksheets[0]
+    for r in range(2, ws.max_row + 1):
+        ws.cell(row=r, column=col["Status"]).fill = PatternFill(fill_type=None)
+    ws.cell(row=ws.max_row, column=col["Status"]).fill = HIGHLIGHT
+    buffer = BytesIO()
+    wb.save(buffer)
+    plan = plan_update(buffer.getvalue(), "GL.xlsx", rows, "GL", "2026Q3", None)
+    check(not plan.changes, "only colours are missing, yet values are reported as changed")
+    check(plan.cells_to_colour == 12, f"{plan.cells_to_colour} cells to colour, want 12")
+
+    # The page sends only the columns with something stale, so not Status here.
+    updated, done = build_updated_workbook(
+        buffer.getvalue(), "GL.xlsx", rows, "GL", "2026Q3", None, fields=("ndp_deploy_date",))
+    out = load_workbook(BytesIO(updated)).worksheets[0]
+    check(done.cells_to_colour == 12, f"{done.cells_to_colour} cells coloured, want 12")
+    check(rgb(out.cell(row=8, column=col["Status"])) == "FFD9D5", "70-InCoding was not painted")
+    check(rgb(out.cell(row=out.max_row, column=col["Status"])) == "FFFF00",
+          "a highlight on a status with no colour was touched")
+    check(rgb(out.cell(row=8, column=col["Summary"])) == "", "a cell beside Status was painted")
+    check(plan_update(updated, "GL.xlsx", rows, "GL", "2026Q3", None).cells_to_colour == 0,
+          "an updated file still has cells to colour")
+
+    # A backlog that moves on takes its new stage's colour.
+    moved = [r.model_copy(update={"status": "80-InTesting"}) if r.key == "CISGL-7" else r for r in rows]
+    updated, _ = build_updated_workbook(updated, "GL.xlsx", moved, "GL", "2026Q3", None)
+    out = load_workbook(BytesIO(updated)).worksheets[0]
+    check(rgb(out.cell(row=8, column=col["Status"])) == "FFF3A3", "70 to 80 did not turn yellow")
+    print("Status: painted by stage in exports and updates, even when no value changed")
+
+
+def test_status_colours_match_the_pages():
+    """Excel and the pages each hold the colours; they must be the same ones."""
+    import re
+    from pathlib import Path
+
+    from app.services.excel_export import BACKLOG_FILLS
+
+    src = Path(__file__).resolve().parent.parent / "frontend" / "src"
+    css = dict(re.findall(r"--(bs-\w+): #(\w{6});", (src / "styles.css").read_text("utf-8")))
+    pages = {
+        int(stage): css[name].upper()
+        for stage, name in re.findall(r"(\d+): '(bs-\w+)'", (src / "backlogStatus.ts").read_text("utf-8"))
+    }
+    excel = {stage: fill.fgColor.rgb[-6:] for stage, fill in BACKLOG_FILLS.items()}
+    check(pages == excel, f"pages {pages} and Excel {excel} disagree")
+    print("Status colours: the pages and Excel agree")
+
+
 def test_routine_releases_are_excluded():
     from app.services.exclusions import excluded_release
     for title in ("Daily Integrity Check in 2026_Q4", "daily integrity check in 2026_Q3",
@@ -518,6 +594,8 @@ def main():
         test_the_blank_template_is_filled_by_update,
         test_labels_keep_only_quarters,
         test_ndp_status_cells_are_painted_by_status,
+        test_backlog_status_cells_are_painted_by_status,
+        test_status_colours_match_the_pages,
         test_routine_releases_are_excluded,
         test_archived_data_never_overwrites_the_file,
         test_rows_outside_the_query_are_refreshed_by_key,

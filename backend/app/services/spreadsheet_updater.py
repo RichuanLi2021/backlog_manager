@@ -38,7 +38,7 @@ from ..schemas import (
     StatusCount,
 )
 from . import sheet_standard
-from .excel_export import NDP_FILLS, draw_grid
+from .excel_export import STATUS_FILLS, draw_grid
 from .exclusions import excluded_release
 from .sheet_standard import active_tabs, frozen_tabs
 from .spreadsheet_layout import (
@@ -326,10 +326,15 @@ def plan_update(
     """Report what refreshing this file from the platform would change, without writing."""
     data, reshaped = sheet_standard.standardize(data, filename)
     layout = read_layouts(data, filename, fields, ALL_ALIASES)
-    plan, _ = _plan_from(
+    plan, targets = _plan_from(
         layout, filename, current, kind, quarter, last_sync, fields, outside, keep_filled
     )
     plan.layout_changes = reshaped
+    # A file whose values are all current can still lack its colours.
+    wb = load_workbook(BytesIO(data), data_only=True)
+    plan.cells_to_colour = sum(
+        len(_miscoloured(wb[t.layout.name], t.layout)) for t in targets if t.sheet is not None
+    )
     return plan
 
 
@@ -358,8 +363,8 @@ def _write_cell(ws, row: int, column: int, name: str, value: str):
         # A field Jira no longer has a value for should leave a blank cell, not an
         # empty string, so filters and COUNTA in the file behave as people expect.
         cell.value = value or None
-    if name == "ndp_status":
-        fill = NDP_FILLS.get(value.strip())
+    if name in STATUS_FILLS:
+        fill = STATUS_FILLS[name][0](value)
         if fill:
             cell.fill = copy(fill)
     return cell
@@ -370,25 +375,29 @@ def _rgb(fill) -> str:
     return color[-6:].upper() if isinstance(color, str) else ""
 
 
-PALETTE = {_rgb(f) for f in NDP_FILLS.values()}
+def _miscoloured(ws, sheet_layout: SheetLayout) -> list[tuple]:
+    """Every Status and NDP Status cell not in its status's colour, with the fill it needs.
 
-
-def _paint_ndp_status(ws, column: int, first_row: int):
-    """Colour every NDP Status cell by its status, not only the ones that changed.
-
-    A status that kept its value still gets the palette colour, and a cell whose
-    status moved to one with no colour (Submitted, say) loses the colour of the
-    status it left. A fill that is not from the palette is someone's own
-    highlighting and is left alone.
+    A status that kept its value still gets its colour, and a cell whose status moved
+    to one with no colour (an NDP now Submitted, say) loses the colour of the status it
+    left. On a status with no colour, a fill that is not from the column's palette is
+    someone's own highlighting and is left alone.
     """
-    for row in range(first_row, ws.max_row + 1):
-        cell = ws.cell(row=row, column=column)
-        fill = NDP_FILLS.get(text_of(cell.value).strip())
-        if fill is not None:
-            if _rgb(cell.fill) != _rgb(fill):
-                cell.fill = copy(fill)
-        elif _rgb(cell.fill) in PALETTE:
-            cell.fill = PatternFill(fill_type=None)
+    out = []
+    for name, (fill_for, palette) in STATUS_FILLS.items():
+        column = sheet_layout.columns.get(name)
+        if not column:
+            continue
+        ours = {_rgb(f) for f in palette}
+        for row in range(sheet_layout.header_row + 1, ws.max_row + 1):
+            cell = ws.cell(row=row, column=column)
+            fill = fill_for(text_of(cell.value))
+            if fill is not None:
+                if _rgb(cell.fill) != _rgb(fill):
+                    out.append((cell, fill))
+            elif _rgb(cell.fill) in ours:
+                out.append((cell, PatternFill(fill_type=None)))
+    return out
 
 
 def _restamp(ws):
@@ -462,8 +471,10 @@ def build_updated_workbook(
                     log.append((sheet_layout.name, live.key, "(row added)", "", live.status))
                     at += 1
 
-        if "ndp_status" in writable:
-            _paint_ndp_status(ws, writable["ndp_status"], sheet_layout.header_row + 1)
+        # Whichever columns were ticked: this is formatting, and changes no value.
+        for cell, fill in _miscoloured(ws, sheet_layout):
+            cell.fill = copy(fill)
+            plan.cells_to_colour += 1
         draw_grid(ws, sheet_layout.header_row)
 
     for ws in wb.worksheets:
